@@ -77,7 +77,7 @@ All options are set via environment variables, prepended to the command in `sett
 | `CLAUDE_STATUSLINE_GIT` | `branch,ahead_behind,staged,modified,add_remove,stash` | Comma-separated list or `0` to disable. Options: `branch`, `ahead_behind`, `staged`, `modified`, `untracked`, `stash`, `dirty`, `hash`, `add_remove` |
 | `CLAUDE_STATUSLINE_CONTEXT_USAGE` | `tokens_fraction` | Comma-separated list or `0`. Options: `battery_icon`, `pct_remaining`, `pct_used`, `tokens_fraction`, `tokens_remaining`, `tokens_until_autocompact`, `tokens_used`, `context_size` |
 | `CLAUDE_STATUSLINE_CONTEXT_REMAINING` | `battery_icon,pct_remaining` | Comma-separated list or `0`. Options: `battery_icon`, `pct_remaining`, `tokens_remaining`, `tokens_fraction` |
-| `CLAUDE_STATUSLINE_CONTEXT_REMAINING_USE_AUTOCOMPACT` | `1` | `1` = subtract autocompact buffer from remaining context, `0` = raw values |
+| `CLAUDE_STATUSLINE_CONTEXT_REMAINING_USE_AUTOCOMPACT` | `1` | `1` = measure remaining context up to the auto-compact point (auto-compact window minus buffer), `0` = raw values against the full context window |
 | `CLAUDE_STATUSLINE_AUTOCOMPACT_BUFFER` | auto-detected | Override auto-detected autocompact buffer (tokens). Set to `0` to disable buffer adjustment |
 | `CLAUDE_STATUSLINE_COST` | `1` | Comma-separated list or `0`. Options: `total_usd`, `duration`, `lines_added`, `lines_removed`, `lines_changed` |
 | `CLAUDE_STATUSLINE_DAILY` | `0` (disabled) | Comma-separated list or `0`. Options: `messages`, `sessions`, `tokens`, `tools`. Reads from `~/.claude/stats-cache.json` |
@@ -95,6 +95,10 @@ All options are set via environment variables, prepended to the command in `sett
 ## Autocompact Buffer
 
 The `CONTEXT_REMAINING` section can account for Claude Code's autocompact threshold — the point at which context is automatically compacted, not the absolute end of the context window. This gives you a more accurate picture of how much usable context you have left before a compaction happens.
+
+Compaction happens at the **auto-compact window minus the buffer**. The auto-compact window defaults to the model's full context window, but can be lowered per model with `/autocompact` (or `autoCompactWindow`, `--autocompact`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`). Claude Code doesn't pass the window to status line scripts directly, so the script derives it from `context_window.used_percentage`, which since Claude Code v2.1.336 is measured against the auto-compact window. While that window is the full context window the result is exact; when it's lower it's an estimate that sharpens as context fills.
+
+Percentages in the `CONTEXT_USAGE` section (`pct_used`, `pct_remaining`) are always against the model's full context window, matching `tokens_fraction`.
 
 ### Auto-detection (per model)
 
@@ -130,7 +134,7 @@ Set to `0` to disable the buffer adjustment entirely (percentages and token coun
 "command": "CLAUDE_STATUSLINE_AUTOCOMPACT_BUFFER=0 ~/claude-statusline/statusline.sh"
 ```
 
-The buffer only affects the `CONTEXT_REMAINING` section when `CLAUDE_STATUSLINE_CONTEXT_REMAINING_USE_AUTOCOMPACT=1` (the default). It does not affect `CONTEXT_USAGE`.
+The buffer affects the `CONTEXT_REMAINING` section when `CLAUDE_STATUSLINE_CONTEXT_REMAINING_USE_AUTOCOMPACT=1` (the default), and the `tokens_until_autocompact` option of `CONTEXT_USAGE`.
 
 ### Debugging
 
