@@ -27,7 +27,9 @@ exec 0</dev/null
 # CLAUDE_STATUSLINE_CONTEXT_REMAINING: comma-separated list or 0 to disable
 #   Options: battery_icon,pct_remaining,tokens_remaining,tokens_fraction
 #   Default: 0 (disabled)
-# CLAUDE_STATUSLINE_CONTEXT_REMAINING_USE_AUTOCOMPACT: 1=subtract autocompact buffer, 0=raw values
+# CLAUDE_STATUSLINE_CONTEXT_REMAINING_USE_AUTOCOMPACT: 1=measure until auto-compact, 0=raw values
+#   1 uses the auto-compact window (/autocompact, derived from used_percentage) minus the buffer
+#   0 uses the model's full context window
 #   Default: 1 (enabled)
 # CLAUDE_STATUSLINE_SESSION: 1 to enable session reset timer, 0 to disable
 #   Default: 1 (enabled)
@@ -211,8 +213,6 @@ get_lines_removed() { echo "$input" | jq -r '.cost.total_lines_removed // 0'; }
 get_input_tokens() { echo "$input" | jq -r '.context_window.total_input_tokens // 0'; }
 get_output_tokens() { echo "$input" | jq -r '.context_window.total_output_tokens // 0'; }
 get_context_window_size() { echo "$input" | jq -r '.context_window.context_window_size // 200000'; }
-get_context_window_pct_used() { echo "$input" | jq -r '.context_window.used_percentage // 0' | awk '{printf "%d", $1}'; }
-get_context_window_pct_remaining() { echo "$input" | jq -r '.context_window.remaining_percentage // 100' | awk '{printf "%d", $1}'; }
 
 # Get current context usage using official formula from docs:
 # input_tokens + cache_creation_input_tokens + cache_read_input_tokens
@@ -225,6 +225,41 @@ get_current_usage_tokens() {
     # Fallback to total_input_tokens if current_usage not available
     echo "$input" | jq -r '.context_window.total_input_tokens // 0'
   fi
+}
+
+# Percentage of the model's full context window, rounded (ignores autocompact).
+# Claude Code's used_percentage is relative to the auto-compact window since
+# v2.1.336, so compute full-window percentages from token counts instead.
+pct_of() {
+  local part="$1" whole="$2"
+  [[ $whole -le 0 ]] && { echo 0; return; }
+  echo $(( (part * 100 + whole / 2) / whole ))
+}
+
+# Resolve the auto-compact window (set via /autocompact, autoCompactWindow,
+# --autocompact or CLAUDE_CODE_AUTO_COMPACT_WINDOW). It isn't in the JSON input
+# directly, but since v2.1.336 used_percentage = total_input_tokens / window, so
+# it can be derived. If the full context window is consistent with
+# used_percentage (within rounding), use it exactly; otherwise estimate.
+get_autocompact_window() {
+  local context_size="$1" tokens="$2"
+  local used_pct
+  used_pct=$(echo "$input" | jq -r '.context_window.used_percentage // empty')
+
+  if [[ -z "$used_pct" || $tokens -le 0 || $context_size -le 0 ]]; then
+    echo "$context_size"
+    return
+  fi
+
+  awk -v t="$tokens" -v c="$context_size" -v p="$used_pct" 'BEGIN {
+    if (p <= 0) { print c; exit }
+    full = t * 100 / c
+    # Consistent with the full window (allow for integer rounding of p)
+    if (full - p < 1 && p - full < 1) { print c; exit }
+    w = int(t * 100 / p)
+    if (w > c) w = c
+    print w
+  }'
 }
 
 get_curr_dir() {
@@ -613,25 +648,21 @@ format_context_usage() {
     return
   fi
 
-  local pct_remaining pct_used context_size current_tokens tokens_until_autocompact
-  pct_remaining=$(get_context_window_pct_remaining)
-  pct_used=$(get_context_window_pct_used)
+  local pct_remaining pct_used context_size current_tokens tokens_until_autocompact autocompact_window
   context_size=$(get_context_window_size)
 
   # Use official formula: input_tokens + cache_creation_input_tokens + cache_read_input_tokens
   current_tokens=$(get_current_usage_tokens)
   local tokens_remaining=$((context_size - current_tokens))
 
-  # Adjust for autocompact buffer if enabled
-  # Calculate "context left until auto-compact" = remaining - buffer
-  if [[ $AUTOCOMPACT_BUFFER -gt 0 && $context_size -gt 0 ]]; then
-    tokens_until_autocompact=$((tokens_remaining - AUTOCOMPACT_BUFFER))
-  #   [[ $tokens_until_autocompact -lt 0 ]] && tokens_until_autocompact=0
-  #   # Percentage of total context with rounding (add half divisor before dividing)
-  #   # This ensures 0.5% rounds to 1% instead of truncating to 0%
-  #   pct_remaining=$(( (tokens_until_autocompact * 100 + context_size / 2) / context_size ))
-  #   pct_used=$((100 - pct_remaining))
-  fi
+  # This section reports against the model's full context window
+  pct_used=$(pct_of "$current_tokens" "$context_size")
+  pct_remaining=$((100 - pct_used))
+
+  # "Context left until auto-compact" = auto-compact window - buffer - current
+  autocompact_window=$(get_autocompact_window "$context_size" "$current_tokens")
+  tokens_until_autocompact=$((autocompact_window - AUTOCOMPACT_BUFFER - current_tokens))
+  [[ $tokens_until_autocompact -lt 0 ]] && tokens_until_autocompact=0
 
   local result=""
   local sep=" "
@@ -709,18 +740,23 @@ format_context_remaining() {
   context_size=$(get_context_window_size)
   current_tokens=$(get_current_usage_tokens)
   tokens_remaining=$((context_size - current_tokens))
-  pct_remaining=$(get_context_window_pct_remaining)
+  pct_remaining=$((100 - $(pct_of "$current_tokens" "$context_size")))
   effective_size=$context_size
   tokens_remaining_label="left"
 
-  # Adjust for autocompact buffer if enabled
-  # Shrinks the effective window so values reflect "until autocompact" rather than raw remaining
-  if [[ "$CONTEXT_REMAINING_USE_AUTOCOMPACT" == "1" && $AUTOCOMPACT_BUFFER -gt 0 && $context_size -gt 0 ]]; then
-    effective_size=$((context_size - AUTOCOMPACT_BUFFER))
-    tokens_remaining=$((effective_size - current_tokens))
-    [[ $tokens_remaining -lt 0 ]] && tokens_remaining=0
-    pct_remaining=$(( (tokens_remaining * 100 + effective_size / 2) / effective_size ))
-    tokens_remaining_label="until compact"
+  # Adjust for autocompact if enabled
+  # Shrinks the effective window to the compaction point (auto-compact window - buffer)
+  # so values reflect "until autocompact" rather than raw remaining
+  if [[ "$CONTEXT_REMAINING_USE_AUTOCOMPACT" == "1" && $context_size -gt 0 ]]; then
+    local compact_at
+    compact_at=$(( $(get_autocompact_window "$context_size" "$current_tokens") - AUTOCOMPACT_BUFFER ))
+    if [[ $compact_at -gt 0 && $compact_at -lt $context_size ]]; then
+      effective_size=$compact_at
+      tokens_remaining=$((effective_size - current_tokens))
+      [[ $tokens_remaining -lt 0 ]] && tokens_remaining=0
+      pct_remaining=$(( (tokens_remaining * 100 + effective_size / 2) / effective_size ))
+      tokens_remaining_label="until compact"
+    fi
   fi
 
   local result=""
