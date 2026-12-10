@@ -26,10 +26,13 @@ A configurable statusline script for [Claude Code](https://claude.ai/code) that 
    {
      "statusLine": {
        "type": "command",
-       "command": "~/claude-statusline/statusline.sh"
+       "command": "~/claude-statusline/statusline.sh",
+       "refreshInterval": 30
      }
    }
    ```
+
+   `refreshInterval` (seconds) re-runs the script on a timer as well as on Claude Code's events. Without it the session reset countdown stops updating while the session is idle. Lower it for a more precise countdown, or leave it out to update only on events.
 
 3. Restart Claude Code (Ctrl+C in a Claude Code CLI session). The statusline should appear at the bottom of your terminal.
 
