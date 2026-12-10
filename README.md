@@ -81,7 +81,7 @@ All options are set via environment variables, prepended to the command in `sett
 | `CLAUDE_STATUSLINE_AUTOCOMPACT_BUFFER` | auto-detected | Override auto-detected autocompact buffer (tokens). Set to `0` to disable buffer adjustment |
 | `CLAUDE_STATUSLINE_COST` | `1` | Comma-separated list or `0`. Options: `total_usd`, `duration`, `lines_added`, `lines_removed`, `lines_changed` |
 | `CLAUDE_STATUSLINE_DAILY` | `0` (disabled) | Comma-separated list or `0`. Options: `messages`, `sessions`, `tokens`, `tools`. Reads from `~/.claude/stats-cache.json` |
-| `CLAUDE_STATUSLINE_SESSION` | `1` | `1` = show session reset countdown timer, `0` = hide |
+| `CLAUDE_STATUSLINE_SESSION` | `1` | `1` = show session reset countdown timer, `0` = hide. Uses Claude Code's exact `rate_limits.five_hour.resets_at` when available (Pro/Max/Ultra, after the first response in a session), otherwise estimates from recent activity in `~/.claude/projects/*.jsonl` |
 | `CLAUDE_STATUSLINE_DEBUG` | `0` | `1` = show raw JSON input and session timing debug info |
 
 ### Cache TTLs
@@ -90,7 +90,7 @@ All options are set via environment variables, prepended to the command in `sett
 |---|---|---|
 | `CLAUDE_STATUSLINE_GIT_CACHE_TTL` | `5` | Git data cache lifetime in seconds |
 | `CLAUDE_STATUSLINE_DAILY_CACHE_TTL` | `60` | Daily stats cache lifetime in seconds |
-| `CLAUDE_STATUSLINE_SESSION_CACHE_TTL` | `30` | Session stats cache lifetime in seconds |
+| `CLAUDE_STATUSLINE_SESSION_CACHE_TTL` | `30` | Session stats cache lifetime in seconds (transcript fallback only) |
 
 ## Autocompact Buffer
 

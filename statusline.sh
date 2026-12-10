@@ -32,6 +32,8 @@ exec 0</dev/null
 #   0 uses the model's full context window
 #   Default: 1 (enabled)
 # CLAUDE_STATUSLINE_SESSION: 1 to enable session reset timer, 0 to disable
+#   Uses rate_limits.five_hour.resets_at from Claude Code when present (Pro/Max/Ultra),
+#   otherwise estimates from the most recent activity in ~/.claude/projects/*.jsonl
 #   Default: 1 (enabled)
 # CLAUDE_STATUSLINE_GIT_CACHE_TTL: cache TTL in seconds (default: 5)
 # CLAUDE_STATUSLINE_DAILY_CACHE_TTL: daily stats cache TTL in seconds (default: 60)
@@ -973,8 +975,9 @@ format_daily_stats() {
 }
 
 # =============================================================================
-# Session Usage Functions (from ~/.claude/projects/*.jsonl)
-# Matches Ruby statusline.rb logic for 5-hour session blocks
+# Session Usage Functions
+# Primary: rate_limits.five_hour.resets_at from the JSON input (exact)
+# Fallback: ~/.claude/projects/*.jsonl, matching Ruby statusline.rb logic for 5-hour blocks
 # =============================================================================
 SESSION_STATS_CACHE_FILE="$CACHE_DIR/session-stats"
 
@@ -1107,15 +1110,26 @@ format_session_usage() {
     return
   fi
 
-  local session_data
-  session_data=$(calculate_session_usage)
+  local reset_secs session_debug_line
 
-  local reset_secs
-  reset_secs=$(get_session_value "reset_secs" "$session_data")
+  # Prefer the exact reset time Claude Code provides (Pro/Max/Ultra, after the
+  # first API response). Fall back to estimating from transcript activity.
+  local resets_at now
+  resets_at=$(echo "$input" | jq -r '.rate_limits.five_hour.resets_at // empty' | awk '{printf "%d", $1}')
+  now=$(get_current_time)
+  if [[ -n "$resets_at" && $resets_at -gt $now ]]; then
+    reset_secs=$((resets_at - now))
+    session_debug_line="source: rate_limits.five_hour | resets_at: $resets_at"
+  else
+    local session_data
+    session_data=$(calculate_session_usage)
+    reset_secs=$(get_session_value "reset_secs" "$session_data")
+    session_debug_line="source: transcripts | $(get_session_value "debug" "$session_data")"
+  fi
 
   # Write debug output to file for parent shell to read
   if [[ "$SHOW_DEBUG_INFO" == "1" ]]; then
-    get_session_value "debug" "$session_data" > "$SESSION_DEBUG_FILE"
+    echo "$session_debug_line" > "$SESSION_DEBUG_FILE"
   fi
 
   local hours=$((reset_secs / 3600))
