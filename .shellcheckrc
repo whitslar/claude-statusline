@@ -1,0 +1,6 @@
+# ShellCheck configuration (https://www.shellcheck.net/wiki/Directive)
+# The scripts are bash (#!/bin/bash, bash 3.2 compatible for macOS).
+shell=bash
+
+# Warnings are fixed or disabled inline with a reason next to the code;
+# nothing is disabled globally here.
