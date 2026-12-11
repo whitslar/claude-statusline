@@ -209,3 +209,5 @@ Commit messages must follow Conventional Commits (`type(scope): summary`, types:
 ```bash
 git config core.hooksPath .githooks
 ```
+
+The hooks also run [ShellCheck](https://www.shellcheck.net/) on staged shell scripts before each commit (install it with `brew install shellcheck`; the hook skips the check if it isn't installed). CI runs the same check on every pull request, with the version pinned in `.github/workflows/lint.yml`. Fix findings rather than silencing them; when a warning is intentional, disable it inline with a comment saying why.
