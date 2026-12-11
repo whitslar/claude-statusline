@@ -62,6 +62,14 @@ exec 0</dev/null
 #   Green while warm, yellow in the last 5 minutes, red when cold. Hidden when caching
 #   isn't observed or before the first response.
 #   Default: "timer,hit,recache"
+# CLAUDE_STATUSLINE_FIT: 1 to drop lower-priority sections when the line is wider than the
+#   terminal (COLUMNS, passed by Claude Code), 0 to never drop. Default: 1
+# CLAUDE_STATUSLINE_DROP_ORDER: comma-separated order in which sections are dropped to fit
+#   Names: daily,cost,cache,context_usage,weekly,effort,dir_short,git,session,dir
+#   (dir_short shortens the directory to its last folder; model and context_remaining are never dropped)
+#   Default: "daily,cost,cache,context_usage,weekly,effort,dir_short,git,session,dir"
+# CLAUDE_STATUSLINE_WIDTH_RESERVE: columns to leave free (default: 4, the spacing Claude Code adds;
+#   add twice your statusLine padding if you set one)
 # CLAUDE_STATUSLINE_USAGE_COLOR: how to color rate-limit usage percentages
 #   none: same color as the timer
 #   pace: by projected usage at reset (are you on track to hit the limit?)
@@ -109,6 +117,9 @@ WEEKLY_OPTIONS=${CLAUDE_STATUSLINE_WEEKLY:-0}
 USAGE_COLOR_MODE=${CLAUDE_STATUSLINE_USAGE_COLOR:-none}
 CACHE_OPTIONS=${CLAUDE_STATUSLINE_CACHE:-"timer,hit,recache"}
 CACHE_WARNING_SECS=300
+FIT_ENABLED=${CLAUDE_STATUSLINE_FIT:-1}
+DROP_ORDER=${CLAUDE_STATUSLINE_DROP_ORDER:-"daily,cost,cache,context_usage,weekly,effort,dir_short,git,session,dir"}
+WIDTH_RESERVE=${CLAUDE_STATUSLINE_WIDTH_RESERVE:-4}
 EFFORT_OPTIONS=${CLAUDE_STATUSLINE_EFFORT:-1}
 GIT_CACHE_TTL=${CLAUDE_STATUSLINE_GIT_CACHE_TTL:-5}
 DAILY_CACHE_TTL=${CLAUDE_STATUSLINE_DAILY_CACHE_TTL:-60}
@@ -1460,81 +1471,107 @@ trim() {
   echo "$var"
 }
 
-# Build sections array and join with " | "
-# Each section is added only if non-empty
-sections=()
+# Build sections in display order as parallel arrays (bash 3.2 has no
+# associative arrays): section_names[i] names section_texts[i]. Empty sections
+# are skipped. Names are what CLAUDE_STATUSLINE_DROP_ORDER refers to.
+section_names=()
+section_texts=()
+add_section() {
+  local name="$1" text
+  text=$(trim "$2")
+  [[ -z "$text" ]] && return
+  section_names+=("$name")
+  section_texts+=("$text")
+}
 
-# Directory (with optional folder icon)
-if [[ -n "$ICON_FOLDER" ]]; then
-  sections+=("${cyan}${ICON_FOLDER}${CURRENT_DIR}${reset}")
-else
-  sections+=("${cyan}${CURRENT_DIR}${reset}")
-fi
+# Alternate renderings used while fitting to the terminal width
+DIR_TEXT="${cyan}${ICON_FOLDER}${CURRENT_DIR}${reset}"
+DIR_SHORT_TEXT="${cyan}${ICON_FOLDER}${CURRENT_DIR##*/}${reset}"
+MODEL_TEXT="${bold}${white}${ICON_ROBOT}${MODEL}${reset}"
+MODEL_EFFORT_TEXT="$MODEL_TEXT"
+[[ -n "$EFFORT_INFO" ]] && MODEL_EFFORT_TEXT="${MODEL_TEXT} ${EFFORT_INFO}"
 
-# Git info
-GIT_INFO_TRIMMED=$(trim "$GIT_INFO")
-if [[ -n "$GIT_INFO_TRIMMED" ]]; then
-  sections+=("${violet}${GIT_INFO_TRIMMED}${reset}")
-fi
-
-# Model name (with effort level, if shown)
-if [[ -n "$EFFORT_INFO" ]]; then
-  sections+=("${bold}${white}${ICON_ROBOT}${MODEL}${reset} ${EFFORT_INFO}")
-else
-  sections+=("${bold}${white}${ICON_ROBOT}${MODEL}${reset}")
-fi
-
-# Context remaining
-CONTEXT_REMAINING_TRIMMED=$(trim "$CONTEXT_REMAINING")
-if [[ -n "$CONTEXT_REMAINING_TRIMMED" ]]; then
-  sections+=("$CONTEXT_REMAINING_TRIMMED")
-fi
-
-# Context usage
-CONTEXT_TRIMMED=$(trim "$CONTEXT_USAGE")
-if [[ -n "$CONTEXT_TRIMMED" ]]; then
-  sections+=("$CONTEXT_TRIMMED")
-fi
-
-# Cost info
-COST_TRIMMED=$(trim "$COST_INFO")
-if [[ -n "$COST_TRIMMED" ]]; then
-  sections+=("$COST_TRIMMED")
-fi
-
-# Daily stats
-DAILY_TRIMMED=$(trim "$DAILY_STATS")
-if [[ -n "$DAILY_TRIMMED" ]]; then
-  sections+=("$DAILY_TRIMMED")
-fi
-
-# Session usage
-SESSION_TRIMMED=$(trim "$SESSION_USAGE")
-if [[ -n "$SESSION_TRIMMED" ]]; then
-  sections+=("$SESSION_TRIMMED")
-fi
-
-# Weekly usage
-WEEKLY_TRIMMED=$(trim "$WEEKLY_USAGE")
-if [[ -n "$WEEKLY_TRIMMED" ]]; then
-  sections+=("$WEEKLY_TRIMMED")
-fi
-
-# Prompt cache
-CACHE_TRIMMED=$(trim "$CACHE_INFO")
-if [[ -n "$CACHE_TRIMMED" ]]; then
-  sections+=("$CACHE_TRIMMED")
-fi
+add_section dir "$DIR_TEXT"
+[[ -n "$(trim "$GIT_INFO")" ]] && add_section git "${violet}$(trim "$GIT_INFO")${reset}"
+add_section model "$MODEL_EFFORT_TEXT"
+add_section context_remaining "$CONTEXT_REMAINING"
+add_section context_usage "$CONTEXT_USAGE"
+add_section cost "$COST_INFO"
+add_section daily "$DAILY_STATS"
+add_section session "$SESSION_USAGE"
+add_section weekly "$WEEKLY_USAGE"
+add_section cache "$CACHE_INFO"
 
 # Join sections with " | " separator
-output=""
-for i in "${!sections[@]}"; do
-  if [[ $i -eq 0 ]]; then
-    output="${sections[$i]}"
-  else
-    output+=" ${reset}|${reset} ${sections[$i]}"
+join_sections() {
+  local i out=""
+  for i in "${!section_texts[@]}"; do
+    if [[ $i -eq 0 ]]; then
+      out="${section_texts[$i]}"
+    else
+      out+=" ${reset}|${reset} ${section_texts[$i]}"
+    fi
+  done
+  echo "$out"
+}
+
+# Display width of a rendered line: strip ANSI codes, count characters (not
+# bytes). Nerd Font icons and the arrows/bullets used here are one column wide.
+visible_width() {
+  local text="$1"
+  shopt -s extglob
+  text="${text//$'\e'\[*([0-9;])m/}"
+  local LC_ALL=en_US.UTF-8
+  local probe="é"
+  [[ ${#probe} -ne 1 ]] && LC_ALL=C.UTF-8
+  echo "${#text}"
+}
+
+# Remove a section by name, or swap in its shorter rendering
+apply_drop_step() {
+  local step="$1" i target replacement
+  case "$step" in
+    dir_short) target=dir; replacement="$DIR_SHORT_TEXT" ;;
+    effort)    target=model; replacement="$MODEL_TEXT" ;;
+    model|context_remaining) return ;;   # never dropped
+    *)         target="$step"; replacement="" ;;
+  esac
+  local names=() texts=()
+  for i in "${!section_names[@]}"; do
+    if [[ "${section_names[$i]}" == "$target" ]]; then
+      [[ -z "$replacement" ]] && continue
+      names+=("$target"); texts+=("$replacement")
+    else
+      names+=("${section_names[$i]}"); texts+=("${section_texts[$i]}")
+    fi
+  done
+  section_names=("${names[@]}")
+  section_texts=("${texts[@]}")
+}
+
+output=$(join_sections)
+
+# Fit to the terminal: Claude Code cuts a line that's too wide off with "…",
+# so drop sections in DROP_ORDER until it fits (COLUMNS minus the reserve)
+FIT_DEBUG=""
+if [[ "$FIT_ENABLED" == "1" && "$COLUMNS" =~ ^[0-9]+$ ]]; then
+  max_width=$((COLUMNS - WIDTH_RESERVE))
+  width=$(visible_width "$output")
+  start_width=$width
+  dropped=()
+  if [[ $width -gt $max_width ]]; then
+    IFS=',' read -ra drop_steps <<< "$DROP_ORDER"
+    for step in "${drop_steps[@]}"; do
+      [[ $width -le $max_width ]] && break
+      before="$output"
+      apply_drop_step "$step"
+      output=$(join_sections)
+      [[ "$output" != "$before" ]] && dropped+=("$step")
+      width=$(visible_width "$output")
+    done
   fi
-done
+  FIT_DEBUG="COLUMNS: $COLUMNS | max: $max_width | width: ${start_width} -> ${width} | dropped: ${dropped[*]:-none}"
+fi
 
 # Debug info: on screen (DEBUG=1) and in the debug log (DEBUG=1 or DEBUG=log)
 if [[ -n "$DEBUG_INFO" ]]; then
@@ -1546,6 +1583,7 @@ if [[ -n "$DEBUG_INFO" ]]; then
     fi
   fi
   debug_lines+=("Version: ${STATUSLINE_VERSION} | Model ID: ${MODEL_ID:-unknown} | Autocompact buffer: ${AUTOCOMPACT_BUFFER} tokens")
+  [[ -n "$FIT_DEBUG" ]] && debug_lines+=("Fit: ${FIT_DEBUG}")
 
   # Append an entry to the log (status line without ANSI codes, compact input JSON), then trim it
   {
