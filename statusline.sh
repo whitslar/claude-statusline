@@ -38,10 +38,16 @@ exec 0</dev/null
 #   1 uses the auto-compact window (/autocompact, derived from used_percentage) minus the buffer
 #   0 uses the model's full context window
 #   Default: 1 (enabled)
-# CLAUDE_STATUSLINE_SESSION: 1 to enable session reset timer, 0 to disable
-#   Uses rate_limits.five_hour.resets_at from Claude Code when present (Pro/Max/Ultra),
-#   otherwise estimates from the most recent activity in ~/.claude/projects/*.jsonl
-#   Default: 1 (enabled)
+# CLAUDE_STATUSLINE_SESSION: 5-hour usage window. Comma-separated list, 1 for the default, or 0 to disable
+#   Options: pct,timer
+#   pct: % of the 5-hour rate limit used, with a pie icon (needs rate_limits: Pro/Max/Ultra)
+#   timer: time until the window resets. Uses rate_limits.five_hour.resets_at when present,
+#     otherwise estimates from the most recent activity in ~/.claude/projects/*.jsonl
+#   Default: "pct,timer" (1 is the same)
+# CLAUDE_STATUSLINE_USAGE_COLOR: how to color rate-limit usage percentages
+#   pace: by projected usage at reset (are you on track to hit the limit?)
+#   amount: by fixed thresholds on the percentage used
+#   Default: pace
 # CLAUDE_STATUSLINE_EFFORT: 1 to show the reasoning effort level next to the model, 0 to hide
 #   Reads effort.level from the JSON input; nothing is shown when it's absent
 #   Default: 1 (enabled)
@@ -68,7 +74,9 @@ DAILY_OPTIONS=${CLAUDE_STATUSLINE_DAILY:-0}
 CONTEXT_REMAINING_OPTIONS=${CLAUDE_STATUSLINE_CONTEXT_REMAINING:-"battery_icon,pct_remaining"}
 CONTEXT_REMAINING_USE_AUTOCOMPACT=${CLAUDE_STATUSLINE_CONTEXT_REMAINING_USE_AUTOCOMPACT:-1}
 VERBOSE=${CLAUDE_STATUSLINE_VERBOSE:-1}
-SESSION_OPTIONS=${CLAUDE_STATUSLINE_SESSION:-1}
+SESSION_OPTIONS=${CLAUDE_STATUSLINE_SESSION:-"pct,timer"}
+[[ "$SESSION_OPTIONS" == "1" ]] && SESSION_OPTIONS="pct,timer"
+USAGE_COLOR_MODE=${CLAUDE_STATUSLINE_USAGE_COLOR:-pace}
 EFFORT_OPTIONS=${CLAUDE_STATUSLINE_EFFORT:-1}
 GIT_CACHE_TTL=${CLAUDE_STATUSLINE_GIT_CACHE_TTL:-5}
 DAILY_CACHE_TTL=${CLAUDE_STATUSLINE_DAILY_CACHE_TTL:-60}
@@ -158,6 +166,8 @@ if [[ "$ICONS_ENABLED" == "1" ]]; then
   windows="󱇜 󱇛  󰖳 󰨡 "
   ICON_WINDOW="󱇛 "
   ICON_EFFORT="󰓅 "
+  # Pie slices for rate-limit usage: empty, then 1/8 .. 8/8
+  ICON_PIE=("󰝦" "󰪞" "󰪟" "󰪠" "󰪡" "󰪢" "󰪣" "󰪤" "󰪥")
   # Battery icons (Nerd Font)
   ICON_BATTERY_EMPTY="󱃍"
   ICON_BATTERY_10="󰁺"
@@ -186,6 +196,7 @@ else
   ICON_CLEAN=""
   ICON_WINDOW=""
   ICON_EFFORT=""
+  ICON_PIE=()
   ICON_BATTERY_EMPTY="[    ]"
   ICON_BATTERY_10="[=   ]"
   ICON_BATTERY_20="[==  ]"
@@ -1144,23 +1155,110 @@ get_session_value() {
 # Temp file for session debug output (subshell workaround)
 SESSION_DEBUG_FILE="$CACHE_DIR/session-debug"
 
+# Rate-limit usage helpers (shared by the 5-hour and 7-day windows)
+
+# Pie icon for a usage percentage (empty below 1%, then eighths). Empty with ICONS=0.
+usage_pie_icon() {
+  local pct="$1"
+  [[ ${#ICON_PIE[@]} -eq 0 ]] && return
+  local idx=$(( (pct * 8 + 99) / 100 ))   # ceil(pct / 12.5)
+  [[ $idx -gt 8 ]] && idx=8
+  [[ $idx -lt 0 ]] && idx=0
+  echo "${ICON_PIE[$idx]} "
+}
+
+# Color for a usage percentage.
+# pace: project usage at reset from how much of the window has elapsed. On track
+#   to stay under the limit is green; on track to hit it is orange/red. Early in
+#   a window the projection is noisy, so it falls back to amount until 10% has elapsed.
+# amount: fixed thresholds on the percentage used.
+usage_color() {
+  local pct="$1" reset_secs="$2" window_secs="$3"
+  [[ $pct -ge 100 ]] && { echo "$red_bright"; return; }
+
+  if [[ "$USAGE_COLOR_MODE" == "pace" && -n "$reset_secs" ]]; then
+    local elapsed=$((window_secs - reset_secs))
+    if [[ $elapsed -ge $((window_secs / 10)) ]]; then
+      local projected=$((pct * window_secs / elapsed))
+      if   [[ $projected -lt 80 ]];  then echo "$green"
+      elif [[ $projected -lt 100 ]]; then echo "$yellow"
+      elif [[ $projected -lt 120 ]]; then echo "$orange"
+      else echo "$red_bright"; fi
+      return
+    fi
+  fi
+
+  if   [[ $pct -lt 50 ]]; then echo "$green"
+  elif [[ $pct -lt 75 ]]; then echo "$yellow"
+  elif [[ $pct -lt 90 ]]; then echo "$orange"
+  else echo "$red_bright"; fi
+}
+
+# Countdown: "3d4h" for a day or more, otherwise "1h23m"
+format_countdown() {
+  local secs="$1"
+  local days=$((secs / 86400))
+  local hours=$(((secs % 86400) / 3600))
+  local mins=$(((secs % 3600) / 60))
+  if [[ $days -gt 0 ]]; then
+    echo "${days}d${hours}h"
+  else
+    echo "$((secs / 3600))h${mins}m"
+  fi
+}
+
+# Read a rate-limit window ("five_hour" or "seven_day") from the JSON input.
+# Prints "<pct> <reset_secs>" (pct rounded), or nothing when the window is absent or expired.
+get_rate_limit_window() {
+  local window="$1" now="$2"
+  echo "$input" | jq -r --arg w "$window" \
+    '.rate_limits[$w] // empty | "\(.used_percentage // "") \(.resets_at // "")"' | \
+    awk -v now="$now" 'NF == 2 && $2 > now { printf "%d %d\n", $1 + 0.5, $2 - now }'
+}
+
+# Render "<pie><pct>% <icon><countdown>" for the options requested
+format_rate_limit() {
+  local options="$1" pct="$2" reset_secs="$3" window_secs="$4" timer_icon="$5" timer_color="$6" ascii_prefix="$7"
+  local result=""
+
+  if [[ -n "$ascii_prefix" && ${#ICON_PIE[@]} -eq 0 ]]; then
+    result+="${ascii_prefix} "
+  fi
+
+  if [[ ",$options," == *",pct,"* && -n "$pct" ]]; then
+    local color
+    color=$(usage_color "$pct" "$reset_secs" "$window_secs")
+    result+="${color}$(usage_pie_icon "$pct")${pct}%${reset}$(verbose_label "used") "
+  fi
+
+  if [[ ",$options," == *",timer,"* && -n "$reset_secs" ]]; then
+    result+="${timer_color}${timer_icon}$(format_countdown "$reset_secs")${reset}$(verbose_label "until reset")"
+  fi
+
+  # Trim a trailing space; drop the section if only the prefix is left
+  result="${result% }"
+  [[ "$result" == "${ascii_prefix}" ]] && result=""
+  echo "$result"
+}
+
 format_session_usage() {
   if [[ "$SESSION_OPTIONS" == "0" ]]; then
     echo ""
     return
   fi
 
-  local reset_secs session_debug_line
-
-  # Prefer the exact reset time Claude Code provides (Pro/Max/Ultra, after the
-  # first API response). Fall back to estimating from transcript activity.
-  local resets_at now
-  resets_at=$(echo "$input" | jq -r '.rate_limits.five_hour.resets_at // empty' | awk '{printf "%d", $1}')
+  local reset_secs pct session_debug_line now
   now=$(get_current_time)
-  if [[ -n "$resets_at" && $resets_at -gt $now ]]; then
-    reset_secs=$((resets_at - now))
-    session_debug_line="source: rate_limits.five_hour | resets_at: $resets_at"
-  else
+
+  # Prefer the exact usage and reset time Claude Code provides (Pro/Max/Ultra,
+  # after the first API response). Fall back to estimating the reset time from
+  # transcript activity; the percentage has no fallback.
+  local window
+  window=$(get_rate_limit_window five_hour "$now")
+  if [[ -n "$window" ]]; then
+    read -r pct reset_secs <<< "$window"
+    session_debug_line="source: rate_limits.five_hour | used: ${pct}% | reset_in: ${reset_secs}s"
+  elif [[ ",$SESSION_OPTIONS," == *",timer,"* ]]; then
     local session_data
     session_data=$(calculate_session_usage)
     reset_secs=$(get_session_value "reset_secs" "$session_data")
@@ -1172,9 +1270,7 @@ format_session_usage() {
     echo "$session_debug_line" > "$SESSION_DEBUG_FILE"
   fi
 
-  local hours=$((reset_secs / 3600))
-  local mins=$(((reset_secs % 3600) / 60))
-  echo "${yellow}${ICON_TIMER}${hours}h${mins}m${reset}$(verbose_label "until reset")"
+  format_rate_limit "$SESSION_OPTIONS" "$pct" "$reset_secs" "$SESSION_DURATION_SECS" "$ICON_TIMER" "$yellow" ""
 }
 
 # =============================================================================

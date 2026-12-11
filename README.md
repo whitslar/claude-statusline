@@ -86,7 +86,8 @@ All options are set via environment variables, prepended to the command in `sett
 | `CLAUDE_STATUSLINE_AUTOCOMPACT_BUFFER` | auto-detected | Override auto-detected autocompact buffer (tokens). Set to `0` to disable buffer adjustment |
 | `CLAUDE_STATUSLINE_COST` | `1` | Comma-separated list or `0`. Options: `total_usd`, `duration`, `lines_added`, `lines_removed`, `lines_changed` |
 | `CLAUDE_STATUSLINE_DAILY` | `0` (disabled) | Comma-separated list or `0`. Options: `messages`, `sessions`, `tokens`, `tools`. Reads from `~/.claude/stats-cache.json` |
-| `CLAUDE_STATUSLINE_SESSION` | `1` | `1` = show session reset countdown timer, `0` = hide. Uses Claude Code's exact `rate_limits.five_hour.resets_at` when available (Pro/Max/Ultra, after the first response in a session), otherwise estimates from recent activity in `~/.claude/projects/*.jsonl` |
+| `CLAUDE_STATUSLINE_SESSION` | `pct,timer` | 5-hour usage window. Comma-separated list, `1` for the default, or `0` to hide. Options: `pct` (% of the 5-hour limit used, with a pie icon that fills as it grows; needs `rate_limits`, sent to Pro/Max/Ultra subscribers after the first response), `timer` (countdown to reset; exact from `rate_limits.five_hour.resets_at` when available, otherwise estimated from recent activity in `~/.claude/projects/*.jsonl`) |
+| `CLAUDE_STATUSLINE_USAGE_COLOR` | `pace` | How rate-limit percentages are colored. `pace`: by projected usage at reset (green under 80%, yellow under 100%, orange under 120%, red above), falling back to `amount` during the first 10% of a window. `amount`: green under 50%, yellow under 75%, orange under 90%, red at 90%+ |
 | `CLAUDE_STATUSLINE_EFFORT` | `1` | `1` = show the reasoning effort level (`low`, `medium`, `high`, `xhigh`, `max`) next to the model name, colored by level. Hidden when Claude Code doesn't send `effort.level` |
 | `CLAUDE_STATUSLINE_DEBUG` | `0` | `1` = show raw JSON input and session timing debug info |
 
