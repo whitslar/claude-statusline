@@ -8,7 +8,7 @@ A custom statusline script for Claude Code's `statusLine` setting. It renders a 
 
 ## Files
 
-- **`statusline.sh`** — The main statusline script. Configured in Claude Code's `settings.json` to run from the cloned repo directory.
+- **`statusline`** — The main statusline script. Configured in Claude Code's `settings.json` to run from the cloned repo directory.
 - **`statusline-test.sh`** — Visual test matrix that exercises all configuration combinations with sample JSON data.
 - **`version.txt`**, **`release-please-config.json`**, **`.release-please-manifest.json`** — release-please versioning; `.github/workflows/release-please.yml` publishes GitHub releases with artifacts.
 - **`.githooks/commit-msg`** — Conventional Commits check; **`.githooks/pre-commit`** runs ShellCheck on staged scripts (enable both with `git config core.hooksPath .githooks`).
@@ -31,16 +31,16 @@ A custom statusline script for Claude Code's `statusLine` setting. It renders a 
 
 ```bash
 # Test with sample JSON piped to stdin
-echo '{"model":{"display_name":"Opus 4.5"},"workspace":{"current_dir":"/Users/test/project"},"context_window":{"used_percentage":42.5,"remaining_percentage":57.5,"total_input_tokens":85000,"total_output_tokens":12000,"context_window_size":200000},"cost":{"total_cost_usd":0.42,"total_duration_ms":135000,"total_lines_added":156,"total_lines_removed":23}}' | ./statusline.sh
+echo '{"model":{"display_name":"Opus 4.5"},"workspace":{"current_dir":"/Users/test/project"},"context_window":{"used_percentage":42.5,"remaining_percentage":57.5,"total_input_tokens":85000,"total_output_tokens":12000,"context_window_size":200000},"cost":{"total_cost_usd":0.42,"total_duration_ms":135000,"total_lines_added":156,"total_lines_removed":23}}' | ./statusline
 
 # Run the full visual test matrix
 ./statusline-test.sh
 
 # Test with specific env overrides
-CLAUDE_STATUSLINE_COST="total_usd,duration" CLAUDE_STATUSLINE_GIT=0 ./statusline.sh < test.json
+CLAUDE_STATUSLINE_COST="total_usd,duration" CLAUDE_STATUSLINE_GIT=0 ./statusline < test.json
 
 # Debug mode (dumps raw JSON input and session timing info)
-CLAUDE_STATUSLINE_DEBUG=1 ./statusline.sh < test.json
+CLAUDE_STATUSLINE_DEBUG=1 ./statusline < test.json
 ```
 
 ## Architecture
@@ -55,11 +55,11 @@ The script runs on every status line refresh (Claude Code events plus `refreshIn
 - All input fields are parsed in **one** `jq` call (`parse_input`) into `J_*` variables; read those instead of adding `jq` calls on `$input`.
 - Prefer shell arithmetic and parameter expansion over `awk`/`sed`/`bc`/`cut`, and `${VL:+ label}` over `$(verbose_label ...)`.
 - Git data comes from `git rev-parse` plus one `git status --porcelain=v2 --branch`; don't add per-field git commands.
-- Keep the scripts **ShellCheck-clean** (`shellcheck statusline.sh statusline-test.sh .githooks/*`). Fix findings; disable one only inline, with a comment giving the reason. The scripts must also stay bash 3.2 compatible (macOS `/bin/bash`): no associative arrays, `mapfile`, `${var,,}` or `EPOCHSECONDS`.
+- Keep the scripts **ShellCheck-clean** (`shellcheck statusline statusline-test.sh .githooks/*`). Fix findings; disable one only inline, with a comment giving the reason. The scripts must also stay bash 3.2 compatible (macOS `/bin/bash`): no associative arrays, `mapfile`, `${var,,}` or `EPOCHSECONDS`.
 - When changing output, compare before/after on fixed inputs with `CLAUDE_STATUSLINE_DEBUG_TIME` set, so timers are deterministic.
 
 ### Configuration
-All behavior is driven by `CLAUDE_STATUSLINE_*` environment variables. Each feature section (git, context, cost, daily, session) has a corresponding env var that accepts either `0` (disabled) or a comma-separated list of display options. See the header block in `statusline.sh` (lines 9-41) for the full reference.
+All behavior is driven by `CLAUDE_STATUSLINE_*` environment variables. Each feature section (git, context, cost, daily, session) has a corresponding env var that accepts either `0` (disabled) or a comma-separated list of display options. See the header block in `statusline` (lines 9-41) for the full reference.
 
 ### Section Pipeline
 Each section has a `format_*` function that returns empty string when disabled:
