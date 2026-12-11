@@ -10,7 +10,7 @@ fi
 scripts=()
 while IFS= read -r file; do
   case "$file" in
-    *.sh|.githooks/*) [[ -f "$file" ]] && scripts+=("$file") ;;
+    statusline|*.sh|.githooks/*) [[ -f "$file" ]] && scripts+=("$file") ;;
   esac
 done < <(git diff --cached --name-only --diff-filter=ACMR)
 
