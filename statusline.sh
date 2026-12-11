@@ -53,6 +53,15 @@ exec 0</dev/null
 #   Options: timer,pct,pie (from rate_limits.seven_day; hidden when Claude Code doesn't send it)
 #   This is the overall weekly limit; model-specific weekly limits (e.g. Fable's) are only in /usage
 #   Default: 0 (disabled)
+# CLAUDE_STATUSLINE_CACHE: prompt cache status. Comma-separated list or 0 to disable
+#   Options: timer,hit,recache,miss
+#   timer: time until the cached prefix goes cold (fire icon), or "cold" (snowflake icon)
+#   hit: session cache hit ratio
+#   recache: when cold, the tokens the next request will re-cache (what idling cost you)
+#   miss: likely cause of the last cache miss (e.g. tools_changed), when there is one
+#   Green while warm, yellow in the last 5 minutes, red when cold. Hidden when caching
+#   isn't observed or before the first response.
+#   Default: "timer,hit,recache"
 # CLAUDE_STATUSLINE_USAGE_COLOR: how to color rate-limit usage percentages
 #   none: same color as the timer
 #   pace: by projected usage at reset (are you on track to hit the limit?)
@@ -98,6 +107,8 @@ SESSION_OPTIONS=${CLAUDE_STATUSLINE_SESSION:-"timer,pct"}
 WEEKLY_OPTIONS=${CLAUDE_STATUSLINE_WEEKLY:-0}
 [[ "$WEEKLY_OPTIONS" == "1" ]] && WEEKLY_OPTIONS="timer,pct"
 USAGE_COLOR_MODE=${CLAUDE_STATUSLINE_USAGE_COLOR:-none}
+CACHE_OPTIONS=${CLAUDE_STATUSLINE_CACHE:-"timer,hit,recache"}
+CACHE_WARNING_SECS=300
 EFFORT_OPTIONS=${CLAUDE_STATUSLINE_EFFORT:-1}
 GIT_CACHE_TTL=${CLAUDE_STATUSLINE_GIT_CACHE_TTL:-5}
 DAILY_CACHE_TTL=${CLAUDE_STATUSLINE_DAILY_CACHE_TTL:-60}
@@ -190,6 +201,8 @@ if [[ "$ICONS_ENABLED" == "1" ]]; then
   ICON_EFFORT="󰓅 "
   # Pie slices for rate-limit usage: empty, then 1/8 .. 8/8
   ICON_CALENDAR="󰃭 "
+  ICON_CACHE_WARM="󰈸 "
+  ICON_CACHE_COLD="󰜗 "
   ICON_PIE=("󰝦" "󰪞" "󰪟" "󰪠" "󰪡" "󰪢" "󰪣" "󰪤" "󰪥")
   # Battery icons (Nerd Font)
   ICON_BATTERY_EMPTY="󱃍"
@@ -220,6 +233,8 @@ else
   ICON_WINDOW=""
   ICON_EFFORT=""
   ICON_CALENDAR=""
+  ICON_CACHE_WARM="cache "
+  ICON_CACHE_COLD="cache "
   ICON_PIE=()
   ICON_BATTERY_EMPTY="[    ]"
   ICON_BATTERY_10="[=   ]"
@@ -1321,6 +1336,73 @@ format_weekly_usage() {
 }
 
 # =============================================================================
+# Prompt Cache (prompt_cache from the JSON input)
+# =============================================================================
+format_prompt_cache() {
+  if [[ "$CACHE_OPTIONS" == "0" ]]; then
+    echo ""
+    return
+  fi
+
+  # One jq call: observed expires_at hit_ratio recache_tokens_if_cold last_miss_causes
+  local fields
+  fields=$(echo "$input" | jq -r '.prompt_cache // empty |
+    [ (.caching_observed // false),
+      (.expires_at // "null"),
+      (if .hit_ratio == null then "null" else (.hit_ratio * 100 + 0.5 | floor) end),
+      (.recache_tokens_if_cold // "null"),
+      ((.last_miss_cause.causes // []) | if length == 0 then "null" else join(",") end)
+    ] | map(tostring) | join(" ")')
+  [[ -z "$fields" ]] && { echo ""; return; }
+
+  local observed expires_at hit recache causes
+  read -r observed expires_at hit recache causes <<< "$fields"
+  [[ "$observed" != "true" ]] && { echo ""; return; }
+
+  # Warm only while expires_at is in the future: Claude Code's "warm" flag isn't
+  # refreshed while the session is idle, so an expired prefix is treated as cold
+  local now remaining=0 cold=1
+  now=$(get_current_time)
+  if [[ "$expires_at" != "null" ]]; then
+    remaining=$((expires_at - now))
+    [[ $remaining -gt 0 ]] && cold=0
+  fi
+
+  local color icon
+  if [[ $cold -eq 1 ]]; then
+    color="$red_bright"; icon="$ICON_CACHE_COLD"
+  elif [[ $remaining -le $CACHE_WARNING_SECS ]]; then
+    color="$yellow"; icon="$ICON_CACHE_WARM"
+  else
+    color="$green"; icon="$ICON_CACHE_WARM"
+  fi
+
+  local parts=()
+  if [[ ",$CACHE_OPTIONS," == *",timer,"* ]]; then
+    if [[ $cold -eq 1 ]]; then
+      parts+=("cold")
+    elif [[ $remaining -lt 60 ]]; then
+      parts+=("<1m$(verbose_label "until cold")")
+    else
+      parts+=("$((remaining / 60))m$(verbose_label "until cold")")
+    fi
+  fi
+  if [[ ",$CACHE_OPTIONS," == *",hit,"* && "$hit" != "null" ]]; then
+    parts+=("${hit}%$(verbose_label "hit")")
+  fi
+  if [[ ",$CACHE_OPTIONS," == *",recache,"* && $cold -eq 1 && "$recache" != "null" && "$recache" -gt 0 ]]; then
+    parts+=("$(format_tokens "$recache")$(verbose_label "to re-cache")")
+  fi
+  if [[ ",$CACHE_OPTIONS," == *",miss,"* && "$causes" != "null" ]]; then
+    parts+=("${causes//,/+}")
+  fi
+
+  [[ ${#parts[@]} -eq 0 ]] && { echo ""; return; }
+  local IFS=" "
+  echo "${color}${icon}${parts[*]}${reset}"
+}
+
+# =============================================================================
 # Main Output
 # =============================================================================
 
@@ -1368,6 +1450,7 @@ COST_INFO=$(format_cost)
 DAILY_STATS=$(format_daily_stats)
 SESSION_USAGE=$(format_session_usage)
 WEEKLY_USAGE=$(format_weekly_usage)
+CACHE_INFO=$(format_prompt_cache)
 
 # Helper to trim leading/trailing whitespace
 trim() {
@@ -1435,6 +1518,12 @@ fi
 WEEKLY_TRIMMED=$(trim "$WEEKLY_USAGE")
 if [[ -n "$WEEKLY_TRIMMED" ]]; then
   sections+=("$WEEKLY_TRIMMED")
+fi
+
+# Prompt cache
+CACHE_TRIMMED=$(trim "$CACHE_INFO")
+if [[ -n "$CACHE_TRIMMED" ]]; then
+  sections+=("$CACHE_TRIMMED")
 fi
 
 # Join sections with " | " separator
