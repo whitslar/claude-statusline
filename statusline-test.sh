@@ -13,11 +13,13 @@ export CLAUDE_STATUSLINE_AUTOCOMPACT_BUFFER="${CLAUDE_STATUSLINE_AUTOCOMPACT_BUF
 NOW=$(date +%s)
 FIVE_HOUR_RESETS_AT=$((NOW + 4980))
 SEVEN_DAY_RESETS_AT=$((NOW + 3 * 86400 + 4 * 3600 + 600))
+CACHE_EXPIRES_AT=$((NOW + 2830))
 
 # Sample JSON input with all fields populated
 SAMPLE_JSON='{
   "model": {"id": "claude-opus-4-6", "display_name": "Opus 4.6"},
   "effort": {"level": "high"},
+  "prompt_cache": {"warm": true, "caching_observed": true, "ttl": "1h", "expires_at": '"$CACHE_EXPIRES_AT"', "hit_ratio": 0.98, "recache_tokens_if_cold": 166636, "last_miss_cause": null},
   "rate_limits": {
     "five_hour": {"used_percentage": 23.5, "resets_at": '"$FIVE_HOUR_RESETS_AT"'},
     "seven_day": {"used_percentage": 41.2, "resets_at": '"$SEVEN_DAY_RESETS_AT"'}
@@ -166,6 +168,8 @@ print_test "Session with pie icon, pace colors" "CLAUDE_STATUSLINE_SESSION=timer
 print_test "Session timer only" "CLAUDE_STATUSLINE_SESSION=timer"
 print_test "Session disabled" "CLAUDE_STATUSLINE_SESSION=0"
 print_test "Weekly usage + timer" "CLAUDE_STATUSLINE_WEEKLY=1"
+print_test "Prompt cache: all options" "CLAUDE_STATUSLINE_CACHE=timer,hit,recache,miss"
+print_test "Prompt cache disabled" "CLAUDE_STATUSLINE_CACHE=0"
 
 # ==============================================================================
 print_header "8. GIT OPTIONS (CLAUDE_STATUSLINE_GIT)"
