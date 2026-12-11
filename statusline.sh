@@ -1240,7 +1240,7 @@ get_rate_limit_window() {
     awk -v now="$now" 'NF == 2 && $2 > now { printf "%d %d\n", $1 + 0.5, $2 - now }'
 }
 
-# Render "<icon><countdown> · [<pie>]<pct>%" for the options requested
+# Render "<icon><countdown> [<pie>]<pct>%" for the options requested
 format_rate_limit() {
   local options="$1" pct="$2" reset_secs="$3" window_secs="$4" timer_icon="$5" timer_color="$6" ascii_prefix="$7"
   local result=""
@@ -1249,9 +1249,8 @@ format_rate_limit() {
     result+="${ascii_prefix} "
   fi
 
-  local timer_part="" pct_part=""
   if [[ ",$options," == *",timer,"* && -n "$reset_secs" ]]; then
-    timer_part="${timer_color}${timer_icon}$(format_countdown "$reset_secs")${reset}$(verbose_label "until reset")"
+    result+="${timer_color}${timer_icon}$(format_countdown "$reset_secs")${reset}$(verbose_label "until reset") "
   fi
 
   if [[ ",$options," == *",pct,"* && -n "$pct" ]]; then
@@ -1260,14 +1259,7 @@ format_rate_limit() {
     [[ "$USAGE_COLOR_MODE" == "pace" || "$USAGE_COLOR_MODE" == "amount" ]] && \
       color=$(usage_color "$pct" "$reset_secs" "$window_secs")
     [[ ",$options," == *",pie,"* ]] && pie=$(usage_pie_icon "$pct")
-    pct_part="${color}${pie}${pct}%${reset}$(verbose_label "used")"
-  fi
-
-  # Join with a bullet when both are shown
-  if [[ -n "$timer_part" && -n "$pct_part" ]]; then
-    result+="${timer_part} ${dim}·${reset} ${pct_part}"
-  else
-    result+="${timer_part}${pct_part}"
+    result+="${color}${pie}${pct}%${reset}$(verbose_label "used")"
   fi
 
   # Trim a trailing space; drop the section if only the prefix is left
