@@ -51,6 +51,7 @@ exec 0</dev/null
 #   Default: "timer,pct" (1 is the same)
 # CLAUDE_STATUSLINE_WEEKLY: 7-day usage window. Comma-separated list, 1 for both, or 0 to disable
 #   Options: timer,pct,pie (from rate_limits.seven_day; hidden when Claude Code doesn't send it)
+#   The countdown shows its largest unit only, rounded down: 3d, 20h, 45m, <1m
 #   This is the overall weekly limit; model-specific weekly limits (e.g. Fable's) are only in /usage
 #   Default: 0 (disabled)
 # CLAUDE_STATUSLINE_CACHE: prompt cache status. Comma-separated list or 0 to disable
@@ -1312,6 +1313,20 @@ format_countdown() {
   fi
 }
 
+# Compact countdown, largest unit only, rounded down: "3d", "20h", "45m", "<1m"
+format_countdown_compact() {
+  local secs="$1"
+  if [[ $secs -ge 86400 ]]; then
+    echo "$((secs / 86400))d"
+  elif [[ $secs -ge 3600 ]]; then
+    echo "$((secs / 3600))h"
+  elif [[ $secs -ge 60 ]]; then
+    echo "$((secs / 60))m"
+  else
+    echo "<1m"
+  fi
+}
+
 # Read a rate-limit window ("five_hour" or "seven_day") from the JSON input.
 # Prints "<pct> <reset_secs>" (pct rounded), or nothing when the window is absent or expired.
 get_rate_limit_window() {
@@ -1326,6 +1341,7 @@ get_rate_limit_window() {
 # Render "<icon><countdown> [<pie>]<pct>%" for the options requested
 format_rate_limit() {
   local opts="$1" pct="$2" reset_secs="$3" window_secs="$4" timer_icon="$5" timer_color="$6" ascii_prefix="$7"
+  local countdown_format="${8:-full}"   # full ("1d20h", "1h23m") or compact ("1d", "20h", "45m")
   local result=""
 
   if [[ -n "$ascii_prefix" && ${#ICON_PIE[@]} -eq 0 ]]; then
@@ -1333,7 +1349,13 @@ format_rate_limit() {
   fi
 
   if [[ ",$opts," == *",timer,"* && -n "$reset_secs" ]]; then
-    result+="${timer_color}${timer_icon}$(format_countdown "$reset_secs")${reset}${VL:+ until reset} "
+    local countdown
+    if [[ "$countdown_format" == "compact" ]]; then
+      countdown=$(format_countdown_compact "$reset_secs")
+    else
+      countdown=$(format_countdown "$reset_secs")
+    fi
+    result+="${timer_color}${timer_icon}${countdown}${reset}${VL:+ until reset} "
   fi
 
   if [[ ",$opts," == *",pct,"* && -n "$pct" ]]; then
@@ -1400,7 +1422,7 @@ format_weekly_usage() {
   read -r pct reset_secs <<< "$window"
 
   # With ICONS=0 there's no calendar icon, so prefix "7d" to tell it apart from the 5-hour window
-  format_rate_limit "$WEEKLY_OPTIONS" "$pct" "$reset_secs" "$WEEKLY_DURATION_SECS" "$ICON_CALENDAR" "$yellow" "7d"
+  format_rate_limit "$WEEKLY_OPTIONS" "$pct" "$reset_secs" "$WEEKLY_DURATION_SECS" "$ICON_CALENDAR" "$yellow" "7d" compact
 }
 
 # =============================================================================
