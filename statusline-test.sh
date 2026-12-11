@@ -3,7 +3,7 @@
 # Tests all possible options and displays sample output
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-STATUSLINE="$SCRIPT_DIR/statusline.sh"
+STATUSLINE="$SCRIPT_DIR/statusline"
 
 # Use a fixed autocompact buffer so output doesn't depend on which models
 # have been auto-detected in ~/.claude/autobuffer-sizes.json on this machine
@@ -294,6 +294,6 @@ echo "  To use in settings.json:"
 echo ""
 echo '  "statusLine": {'
 echo '    "type": "command",'
-echo '    "command": "CLAUDE_STATUSLINE_DAILY=\"messages,sessions\" ~/claude-statusline/statusline.sh"'
+echo '    "command": "CLAUDE_STATUSLINE_DAILY=\"messages,sessions\" ~/claude-statusline/statusline"'
 echo '  }'
 echo ""
