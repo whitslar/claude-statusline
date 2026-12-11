@@ -35,6 +35,9 @@ exec 0</dev/null
 #   Uses rate_limits.five_hour.resets_at from Claude Code when present (Pro/Max/Ultra),
 #   otherwise estimates from the most recent activity in ~/.claude/projects/*.jsonl
 #   Default: 1 (enabled)
+# CLAUDE_STATUSLINE_EFFORT: 1 to show the reasoning effort level next to the model, 0 to hide
+#   Reads effort.level from the JSON input; nothing is shown when it's absent
+#   Default: 1 (enabled)
 # CLAUDE_STATUSLINE_GIT_CACHE_TTL: cache TTL in seconds (default: 5)
 # CLAUDE_STATUSLINE_DAILY_CACHE_TTL: daily stats cache TTL in seconds (default: 60)
 # CLAUDE_STATUSLINE_SESSION_CACHE_TTL: session stats cache TTL in seconds (default: 30)
@@ -59,6 +62,7 @@ CONTEXT_REMAINING_OPTIONS=${CLAUDE_STATUSLINE_CONTEXT_REMAINING:-"battery_icon,p
 CONTEXT_REMAINING_USE_AUTOCOMPACT=${CLAUDE_STATUSLINE_CONTEXT_REMAINING_USE_AUTOCOMPACT:-1}
 VERBOSE=${CLAUDE_STATUSLINE_VERBOSE:-1}
 SESSION_OPTIONS=${CLAUDE_STATUSLINE_SESSION:-1}
+EFFORT_OPTIONS=${CLAUDE_STATUSLINE_EFFORT:-1}
 GIT_CACHE_TTL=${CLAUDE_STATUSLINE_GIT_CACHE_TTL:-5}
 DAILY_CACHE_TTL=${CLAUDE_STATUSLINE_DAILY_CACHE_TTL:-60}
 SESSION_CACHE_TTL=${CLAUDE_STATUSLINE_SESSION_CACHE_TTL:-30}
@@ -146,6 +150,7 @@ if [[ "$ICONS_ENABLED" == "1" ]]; then
   ICON_CLEAN="✔"
   windows="󱇜 󱇛  󰖳 󰨡 "
   ICON_WINDOW="󱇛 "
+  ICON_EFFORT="󰓅 "
   # Battery icons (Nerd Font)
   ICON_BATTERY_EMPTY="󱃍"
   ICON_BATTERY_10="󰁺"
@@ -173,6 +178,7 @@ else
   ICON_DIRTY="*"
   ICON_CLEAN=""
   ICON_WINDOW=""
+  ICON_EFFORT=""
   ICON_BATTERY_EMPTY="[    ]"
   ICON_BATTERY_10="[=   ]"
   ICON_BATTERY_20="[==  ]"
@@ -204,6 +210,7 @@ get_current_time() {
 get_debug_info() { if [[ "$SHOW_DEBUG_INFO" == "1" ]]; then echo "$input"; fi; }
 get_model_id() { echo "$input" | jq -r '.model.id // empty'; }
 get_model_name() { echo "$input" | jq -r '.model.display_name // "Unknown"'; }
+get_effort_level() { echo "$input" | jq -r '.effort.level // empty'; }
 get_current_dir() { echo "$input" | jq -r '.workspace.current_dir // empty'; }
 get_project_dir() { echo "$input" | jq -r '.workspace.project_dir // empty'; }
 get_cwd() { echo "$input" | jq -r '.cwd // empty'; }
@@ -799,6 +806,32 @@ format_context_remaining() {
 }
 
 # =============================================================================
+# Effort Level (effort.level from the JSON input)
+# =============================================================================
+format_effort() {
+  if [[ "$EFFORT_OPTIONS" == "0" ]]; then
+    echo ""
+    return
+  fi
+
+  local level
+  level=$(get_effort_level)
+  [[ -z "$level" ]] && { echo ""; return; }
+
+  # Color by level: higher effort = warmer color (more tokens, slower)
+  local color="$reset"
+  case "$level" in
+    low)    color="$blue" ;;
+    medium) color="$green" ;;
+    high)   color="$yellow" ;;
+    xhigh)  color="$orange" ;;
+    max)    color="$red_bright" ;;
+  esac
+
+  echo "${color}${ICON_EFFORT}${level}${reset}$(verbose_label "effort")"
+}
+
+# =============================================================================
 # Session Cost Functions
 # =============================================================================
 format_duration() {
@@ -1176,6 +1209,7 @@ fi
 
 # Always run calculations directly (time_calc with eval has issues on macOS)
 MODEL=$(get_model_name)
+EFFORT_INFO=$(format_effort)
 CURRENT_DIR=$(get_curr_dir)
 GIT_INFO=$(format_git_info)
 CONTEXT_USAGE=$(format_context_usage)
@@ -1209,8 +1243,12 @@ if [[ -n "$GIT_INFO_TRIMMED" ]]; then
   sections+=("${violet}${GIT_INFO_TRIMMED}${reset}")
 fi
 
-# Model name
-sections+=("${bold}${white}${ICON_ROBOT}${MODEL}${reset}")
+# Model name (with effort level, if shown)
+if [[ -n "$EFFORT_INFO" ]]; then
+  sections+=("${bold}${white}${ICON_ROBOT}${MODEL}${reset} ${EFFORT_INFO}")
+else
+  sections+=("${bold}${white}${ICON_ROBOT}${MODEL}${reset}")
+fi
 
 # Context remaining
 CONTEXT_REMAINING_TRIMMED=$(trim "$CONTEXT_REMAINING")

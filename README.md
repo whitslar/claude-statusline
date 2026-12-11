@@ -85,6 +85,7 @@ All options are set via environment variables, prepended to the command in `sett
 | `CLAUDE_STATUSLINE_COST` | `1` | Comma-separated list or `0`. Options: `total_usd`, `duration`, `lines_added`, `lines_removed`, `lines_changed` |
 | `CLAUDE_STATUSLINE_DAILY` | `0` (disabled) | Comma-separated list or `0`. Options: `messages`, `sessions`, `tokens`, `tools`. Reads from `~/.claude/stats-cache.json` |
 | `CLAUDE_STATUSLINE_SESSION` | `1` | `1` = show session reset countdown timer, `0` = hide. Uses Claude Code's exact `rate_limits.five_hour.resets_at` when available (Pro/Max/Ultra, after the first response in a session), otherwise estimates from recent activity in `~/.claude/projects/*.jsonl` |
+| `CLAUDE_STATUSLINE_EFFORT` | `1` | `1` = show the reasoning effort level (`low`, `medium`, `high`, `xhigh`, `max`) next to the model name, colored by level. Hidden when Claude Code doesn't send `effort.level` |
 | `CLAUDE_STATUSLINE_DEBUG` | `0` | `1` = show raw JSON input and session timing debug info |
 
 ### Cache TTLs
