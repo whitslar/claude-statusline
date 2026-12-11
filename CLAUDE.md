@@ -49,6 +49,13 @@ The script follows a pipeline pattern: **read JSON → extract fields → collec
 ### Input
 Reads a JSON blob from stdin containing `model`, `workspace`, `context_window`, and `cost` objects. Immediately closes stdin (`exec 0</dev/null`) to prevent subprocess consumption.
 
+### Performance
+The script runs on every status line refresh (Claude Code events plus `refreshInterval`), in every session, so subprocesses matter: each `jq`/`git` call costs ~10-20 ms and each `$(...)` subshell ~1-2 ms.
+- All input fields are parsed in **one** `jq` call (`parse_input`) into `J_*` variables; read those instead of adding `jq` calls on `$input`.
+- Prefer shell arithmetic and parameter expansion over `awk`/`sed`/`bc`/`cut`, and `${VL:+ label}` over `$(verbose_label ...)`.
+- Git data comes from `git rev-parse` plus one `git status --porcelain=v2 --branch`; don't add per-field git commands.
+- When changing output, compare before/after on fixed inputs with `CLAUDE_STATUSLINE_DEBUG_TIME` set, so timers are deterministic.
+
 ### Configuration
 All behavior is driven by `CLAUDE_STATUSLINE_*` environment variables. Each feature section (git, context, cost, daily, session) has a corresponding env var that accepts either `0` (disabled) or a comma-separated list of display options. See the header block in `statusline.sh` (lines 9-41) for the full reference.
 
