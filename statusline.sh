@@ -44,6 +44,9 @@ exec 0</dev/null
 #   timer: time until the window resets. Uses rate_limits.five_hour.resets_at when present,
 #     otherwise estimates from the most recent activity in ~/.claude/projects/*.jsonl
 #   Default: "pct,timer" (1 is the same)
+# CLAUDE_STATUSLINE_WEEKLY: 7-day usage window. Comma-separated list, 1 for both, or 0 to disable
+#   Options: pct,timer (from rate_limits.seven_day; hidden when Claude Code doesn't send it)
+#   Default: 0 (disabled)
 # CLAUDE_STATUSLINE_USAGE_COLOR: how to color rate-limit usage percentages
 #   pace: by projected usage at reset (are you on track to hit the limit?)
 #   amount: by fixed thresholds on the percentage used
@@ -76,6 +79,8 @@ CONTEXT_REMAINING_USE_AUTOCOMPACT=${CLAUDE_STATUSLINE_CONTEXT_REMAINING_USE_AUTO
 VERBOSE=${CLAUDE_STATUSLINE_VERBOSE:-1}
 SESSION_OPTIONS=${CLAUDE_STATUSLINE_SESSION:-"pct,timer"}
 [[ "$SESSION_OPTIONS" == "1" ]] && SESSION_OPTIONS="pct,timer"
+WEEKLY_OPTIONS=${CLAUDE_STATUSLINE_WEEKLY:-0}
+[[ "$WEEKLY_OPTIONS" == "1" ]] && WEEKLY_OPTIONS="pct,timer"
 USAGE_COLOR_MODE=${CLAUDE_STATUSLINE_USAGE_COLOR:-pace}
 EFFORT_OPTIONS=${CLAUDE_STATUSLINE_EFFORT:-1}
 GIT_CACHE_TTL=${CLAUDE_STATUSLINE_GIT_CACHE_TTL:-5}
@@ -87,6 +92,7 @@ AUTOCOMPACT_BUFFER=${CLAUDE_STATUSLINE_AUTOCOMPACT_BUFFER:-auto}
 
 # Session duration in seconds (5 hours, matching Ruby script)
 SESSION_DURATION_SECS=$((5 * 3600))
+WEEKLY_DURATION_SECS=$((7 * 86400))
 
 # =============================================================================
 # Color Definitions (Terminal-themed ANSI codes that respect your color scheme)
@@ -167,6 +173,7 @@ if [[ "$ICONS_ENABLED" == "1" ]]; then
   ICON_WINDOW="󱇛 "
   ICON_EFFORT="󰓅 "
   # Pie slices for rate-limit usage: empty, then 1/8 .. 8/8
+  ICON_CALENDAR="󰃭 "
   ICON_PIE=("󰝦" "󰪞" "󰪟" "󰪠" "󰪡" "󰪢" "󰪣" "󰪤" "󰪥")
   # Battery icons (Nerd Font)
   ICON_BATTERY_EMPTY="󱃍"
@@ -196,6 +203,7 @@ else
   ICON_CLEAN=""
   ICON_WINDOW=""
   ICON_EFFORT=""
+  ICON_CALENDAR=""
   ICON_PIE=()
   ICON_BATTERY_EMPTY="[    ]"
   ICON_BATTERY_10="[=   ]"
@@ -1273,6 +1281,22 @@ format_session_usage() {
   format_rate_limit "$SESSION_OPTIONS" "$pct" "$reset_secs" "$SESSION_DURATION_SECS" "$ICON_TIMER" "$yellow" ""
 }
 
+format_weekly_usage() {
+  if [[ "$WEEKLY_OPTIONS" == "0" ]]; then
+    echo ""
+    return
+  fi
+
+  # No fallback: the 7-day window only comes from Claude Code's rate_limits
+  local window pct reset_secs
+  window=$(get_rate_limit_window seven_day "$(get_current_time)")
+  [[ -z "$window" ]] && { echo ""; return; }
+  read -r pct reset_secs <<< "$window"
+
+  # With ICONS=0 there's no calendar icon, so prefix "7d" to tell it apart from the 5-hour window
+  format_rate_limit "$WEEKLY_OPTIONS" "$pct" "$reset_secs" "$WEEKLY_DURATION_SECS" "$ICON_CALENDAR" "$yellow" "7d"
+}
+
 # =============================================================================
 # Main Output
 # =============================================================================
@@ -1320,6 +1344,7 @@ CONTEXT_REMAINING=$(format_context_remaining)
 COST_INFO=$(format_cost)
 DAILY_STATS=$(format_daily_stats)
 SESSION_USAGE=$(format_session_usage)
+WEEKLY_USAGE=$(format_weekly_usage)
 
 # Helper to trim leading/trailing whitespace
 trim() {
@@ -1381,6 +1406,12 @@ fi
 SESSION_TRIMMED=$(trim "$SESSION_USAGE")
 if [[ -n "$SESSION_TRIMMED" ]]; then
   sections+=("$SESSION_TRIMMED")
+fi
+
+# Weekly usage
+WEEKLY_TRIMMED=$(trim "$WEEKLY_USAGE")
+if [[ -n "$WEEKLY_TRIMMED" ]]; then
+  sections+=("$WEEKLY_TRIMMED")
 fi
 
 # Join sections with " | " separator

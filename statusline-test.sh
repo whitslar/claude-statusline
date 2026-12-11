@@ -150,6 +150,7 @@ print_subheader "Enabled/Disabled"
 print_test "Session usage + timer (default)" "CLAUDE_STATUSLINE_SESSION=pct,timer"
 print_test "Session timer only" "CLAUDE_STATUSLINE_SESSION=timer"
 print_test "Session disabled" "CLAUDE_STATUSLINE_SESSION=0"
+print_test "Weekly usage + timer" "CLAUDE_STATUSLINE_WEEKLY=1"
 
 # ==============================================================================
 print_header "8. GIT OPTIONS (CLAUDE_STATUSLINE_GIT)"
