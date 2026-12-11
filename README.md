@@ -99,7 +99,29 @@ This switches all icons to plain ASCII characters (e.g., `^`/`v` for ahead/behin
 
 ## Configuration
 
-All options are set via environment variables, prepended to the command in `settings.json`. Set any combination by separating them with spaces:
+Every option is a `CLAUDE_STATUSLINE_*` setting (listed under [Environment Variables](#environment-variables)). Set them in a config file, as environment variables in the `statusLine` command, or both.
+
+### Config file
+
+The config file lives at `~/.claude/claude-statusline/config`, next to Claude Code's own settings, so it's backed up and synced along with them. Create it with every option listed and commented out:
+
+```bash
+claude-statusline --init-config            # or ~/claude-statusline/statusline --init-config
+```
+
+Then set options one per line:
+
+```bash
+CLAUDE_STATUSLINE_WEEKLY=1
+CLAUDE_STATUSLINE_PLAN=title
+CLAUDE_STATUSLINE_GIT=branch,ahead_behind,dirty
+```
+
+The file is read as plain `NAME=value` lines and never run as a script, so a typo can't execute anything; only `CLAUDE_STATUSLINE_*` names are used. Changes apply on the next refresh. `--init-config --force` rewrites it from the current version's options (keeping a backup), and `--config-path` prints its location. Set `CLAUDE_STATUSLINE_CONFIG` to use a different file.
+
+### Environment variables in settings.json
+
+Options can also be prepended to the command in `settings.json`; these override the config file. Set any combination by separating them with spaces:
 
 ```json
 {
@@ -111,6 +133,8 @@ All options are set via environment variables, prepended to the command in `sett
 ```
 
 ### Environment Variables
+
+Every option, for the config file or the command line:
 
 | Variable | Default | Description |
 |---|---|---|
