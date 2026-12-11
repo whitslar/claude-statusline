@@ -1,0 +1,22 @@
+#!/bin/bash
+# Run ShellCheck on staged shell scripts before committing.
+# Enable with: git config core.hooksPath .githooks
+
+if ! command -v shellcheck >/dev/null 2>&1; then
+  echo "pre-commit: shellcheck not installed, skipping (brew install shellcheck)" >&2
+  exit 0
+fi
+
+scripts=()
+while IFS= read -r file; do
+  case "$file" in
+    *.sh|.githooks/*) [[ -f "$file" ]] && scripts+=("$file") ;;
+  esac
+done < <(git diff --cached --name-only --diff-filter=ACMR)
+
+[[ ${#scripts[@]} -eq 0 ]] && exit 0
+
+if ! shellcheck "${scripts[@]}"; then
+  echo "pre-commit: fix the ShellCheck findings above (or disable one inline with a reason)" >&2
+  exit 1
+fi
