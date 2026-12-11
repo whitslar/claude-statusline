@@ -11,7 +11,8 @@ A custom statusline script for Claude Code's `statusLine` setting. It renders a 
 - **`statusline.sh`** — The main statusline script. Configured in Claude Code's `settings.json` to run from the cloned repo directory.
 - **`statusline-test.sh`** — Visual test matrix that exercises all configuration combinations with sample JSON data.
 - **`version.txt`**, **`release-please-config.json`**, **`.release-please-manifest.json`** — release-please versioning; `.github/workflows/release-please.yml` publishes GitHub releases with artifacts.
-- **`.githooks/commit-msg`** — Conventional Commits check (enable with `git config core.hooksPath .githooks`).
+- **`.githooks/commit-msg`** — Conventional Commits check; **`.githooks/pre-commit`** runs ShellCheck on staged scripts (enable both with `git config core.hooksPath .githooks`).
+- **`.shellcheckrc`**, **`.github/workflows/lint.yml`** — ShellCheck config and the CI job that runs it on every PR (pinned version, checksum-verified).
 
 ## Commits and Versioning
 
@@ -54,6 +55,7 @@ The script runs on every status line refresh (Claude Code events plus `refreshIn
 - All input fields are parsed in **one** `jq` call (`parse_input`) into `J_*` variables; read those instead of adding `jq` calls on `$input`.
 - Prefer shell arithmetic and parameter expansion over `awk`/`sed`/`bc`/`cut`, and `${VL:+ label}` over `$(verbose_label ...)`.
 - Git data comes from `git rev-parse` plus one `git status --porcelain=v2 --branch`; don't add per-field git commands.
+- Keep the scripts **ShellCheck-clean** (`shellcheck statusline.sh statusline-test.sh .githooks/*`). Fix findings; disable one only inline, with a comment giving the reason. The scripts must also stay bash 3.2 compatible (macOS `/bin/bash`): no associative arrays, `mapfile`, `${var,,}` or `EPOCHSECONDS`.
 - When changing output, compare before/after on fixed inputs with `CLAUDE_STATUSLINE_DEBUG_TIME` set, so timers are deterministic.
 
 ### Configuration
