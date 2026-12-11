@@ -132,6 +132,182 @@ check_update_command() {
 }
 
 # =============================================================================
+# Self-update and rollback, for release installs (not git clones).
+# Exit codes: 0 done or already up to date, 1 failed or declined,
+# 3 this is a git clone (update it with git instead).
+# =============================================================================
+BACKUP_DIR="$STATUSLINE_DIR/backups"
+BACKUPS_KEPT=5
+
+# Real path of this script, following symlinks
+self_path() {
+  local path="${BASH_SOURCE[0]}" dir link
+  while [[ -L "$path" ]]; do
+    dir=$(cd -P "$(dirname "$path")" && pwd)
+    link=$(readlink "$path")
+    [[ "$link" == /* ]] && path="$link" || path="$dir/$link"
+  done
+  echo "$(cd -P "$(dirname "$path")" && pwd)/$(basename "$path")"
+}
+
+# Asks a yes/no question on the terminal; no terminal means no
+confirm() {
+  local answer=""
+  if [[ -r /dev/tty ]] && { : < /dev/tty; } 2>/dev/null; then
+    printf '%s [y/N] ' "$1" > /dev/tty
+    read -r answer < /dev/tty || answer=""
+  fi
+  [[ "$answer" =~ ^[Yy] ]]
+}
+
+# Copies the executable and this tool's state (minus old backups and the debug
+# log) into backups/<sequence>-<timestamp>-v<version>/; keeps the newest
+# BACKUPS_KEPT. The zero-padded sequence number orders backups exactly, even
+# two made in the same second.
+backup_install() {
+  local self="$1" dest f seq=0 n
+  for f in "$BACKUP_DIR"/*/; do
+    [[ -d "$f" ]] || continue
+    n="${f%/}"; n="${n##*/}"; n="${n%%-*}"
+    [[ "$n" =~ ^[0-9]+$ ]] && (( 10#$n > seq )) && seq=$((10#$n))
+  done
+  printf -v dest '%s/%06d-%s-v%s' "$BACKUP_DIR" $((seq + 1)) "$(date +%Y%m%d-%H%M%S)" "$STATUSLINE_VERSION"
+  mkdir -p "$dest" || return 1
+  cp -p "$self" "$dest/claude-statusline" || return 1
+  for f in "$STATUSLINE_DIR"/*; do
+    [[ -f "$f" ]] || continue
+    case "${f##*/}" in debug.log|update-check|*.lock|*.tmp.*) continue ;; esac
+    cp -p "$f" "$dest/" || return 1
+  done
+  echo "$dest"
+
+  # Prune the oldest: folder names sort by sequence number
+  local -a all=()
+  for f in "$BACKUP_DIR"/*/; do [[ -d "$f" ]] && all+=("${f%/}"); done
+  local excess=$(( ${#all[@]} - BACKUPS_KEPT )) i
+  for (( i = 0; i < excess; i++ )); do rm -rf "${all[$i]}"; done
+}
+
+# Replaces $1 with $2 in one step (same directory, then rename)
+replace_executable() {
+  local target="$1" new="$2" tmp
+  tmp="$(dirname "$target")/.claude-statusline.new.$$"
+  if ! { cp "$new" "$tmp" && chmod 0755 "$tmp" && mv -f "$tmp" "$target"; }; then
+    rm -f "$tmp"
+    return 1
+  fi
+}
+
+# --update [vX.Y.Z] [--yes]
+update_command() {
+  local requested="" assume_yes=0 arg
+  for arg in "$@"; do
+    case "$arg" in
+      --yes|-y) assume_yes=1 ;;
+      v[0-9]*|[0-9]*) requested="v${arg#v}" ;;
+      *) echo "Unknown --update argument: $arg" >&2; return 1 ;;
+    esac
+  done
+
+  local self dir
+  self=$(self_path)
+  dir=$(dirname "$self")
+  if git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    echo "$self is in a git clone; update it with: git -C \"$dir\" pull" >&2
+    return 3
+  fi
+
+  local target="$requested"
+  if [[ -z "$target" ]]; then
+    run_update_check || { echo "Couldn't check for updates (GitHub unreachable or rate-limited)" >&2; return 1; }
+    read_update_check
+    if [[ -z "$UC_LATEST" ]] || ! version_gt "$UC_LATEST" "$STATUSLINE_VERSION"; then
+      echo "Already up to date: $STATUSLINE_VERSION (newest release at least ${CLAUDE_STATUSLINE_UPDATE_COOLDOWN_DAYS:-7} days old: ${UC_LATEST:-none})"
+      return 0
+    fi
+    target="$UC_LATEST"
+  fi
+  if [[ "${target#v}" == "$STATUSLINE_VERSION" ]]; then
+    echo "Already on $STATUSLINE_VERSION"
+    return 0
+  fi
+
+  if [[ $assume_yes -ne 1 ]] && ! confirm "Update claude-statusline $STATUSLINE_VERSION -> ${target#v} ($self)?"; then
+    echo "Not updated (run with --yes to skip the question)" >&2
+    return 1
+  fi
+
+  local base_url="${CLAUDE_STATUSLINE_BASE_URL:-https://github.com/$GITHUB_REPO/releases/download/$target}"
+  local tmp
+  tmp=$(mktemp -d) || return 1
+  # shellcheck disable=SC2064  # expand $tmp now
+  trap "rm -rf '$tmp'" RETURN
+
+  echo "Downloading claude-statusline ${target#v}..."
+  if ! curl -fsSL --max-time 60 -o "$tmp/claude-statusline" "$base_url/claude-statusline" ||
+     ! curl -fsSL --max-time 60 -o "$tmp/SHA256SUMS" "$base_url/SHA256SUMS"; then
+    echo "Download failed from $base_url (does release $target exist?)" >&2
+    return 1
+  fi
+
+  local sum_line
+  sum_line=$(grep ' claude-statusline$' "$tmp/SHA256SUMS") || { echo "SHA256SUMS has no entry for claude-statusline" >&2; return 1; }
+  if command -v shasum >/dev/null 2>&1; then
+    (cd "$tmp" && printf '%s\n' "$sum_line" | shasum -a 256 -c - >/dev/null 2>&1)
+  else
+    (cd "$tmp" && printf '%s\n' "$sum_line" | sha256sum -c - >/dev/null 2>&1)
+  fi || { echo "Checksum mismatch: the download doesn't match SHA256SUMS; nothing was changed" >&2; return 1; }
+
+  local got
+  got=$(bash "$tmp/claude-statusline" --version 2>/dev/null)
+  if [[ "$got" != "claude-statusline ${target#v}" ]]; then
+    echo "The download reports '${got:-nothing}', not ${target#v}; nothing was changed" >&2
+    return 1
+  fi
+
+  local backup
+  backup=$(backup_install "$self") || { echo "Backup failed; nothing was changed" >&2; return 1; }
+  replace_executable "$self" "$tmp/claude-statusline" || { echo "Couldn't replace $self; nothing was changed" >&2; return 1; }
+  echo "Updated $STATUSLINE_VERSION -> ${target#v}"
+  echo "Backup: $backup (undo with: claude-statusline --rollback)"
+  echo "Release notes: https://github.com/$GITHUB_REPO/releases/tag/$target"
+}
+
+# --rollback [--yes]: restore the executable from the newest backup. The current
+# version is backed up first, so running --rollback again swaps back.
+rollback_command() {
+  local assume_yes=0
+  [[ "${1:-}" == "--yes" || "${1:-}" == "-y" ]] && assume_yes=1
+
+  local self dir
+  self=$(self_path)
+  dir=$(dirname "$self")
+  if git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    echo "$self is in a git clone; use git to go back (e.g. git -C \"$dir\" checkout <tag>)" >&2
+    return 3
+  fi
+
+  local latest="" f
+  for f in "$BACKUP_DIR"/*/; do [[ -f "${f}claude-statusline" ]] && latest="${f%/}"; done
+  [[ -z "$latest" ]] && { echo "No backups in $BACKUP_DIR" >&2; return 1; }
+  local version
+  version=$(bash "$latest/claude-statusline" --version 2>/dev/null)
+  if [[ $assume_yes -ne 1 ]] && ! confirm "Restore ${version:-the backup} from $latest (currently $STATUSLINE_VERSION)?"; then
+    echo "Not restored (run with --yes to skip the question)" >&2
+    return 1
+  fi
+
+  # Back up the current version too, so the rollback can be undone
+  local current_backup
+  current_backup=$(backup_install "$self") || { echo "Backup failed; nothing was changed" >&2; return 1; }
+  replace_executable "$self" "$latest/claude-statusline" || { echo "Couldn't replace $self" >&2; return 1; }
+  echo "Restored ${version:-backup} from $latest"
+  echo "The version you rolled back from is saved in $current_backup"
+  [[ -f "$latest/config" ]] && echo "Your config was not changed; its earlier copy is $latest/config"
+  return 0
+}
+
+# =============================================================================
 # Command line. Claude Code runs the script with no arguments (status line
 # mode); the commands below are for people and tools such as a companion
 # plugin. Each exits with 0 on success and non-zero on failure.
@@ -149,6 +325,13 @@ Usage:
   claude-statusline --config-path    Print the config file path
   claude-statusline --check-update   Check GitHub for a newer release
                     [--json]         ...and print the result as JSON
+  claude-statusline --update         Back up, then update to the newest release
+                    [vX.Y.Z] [--yes] ...or to a given version, without asking
+  claude-statusline --rollback       Restore the version from before the last update
+                    [--yes]          ...without asking
+
+--update and --rollback are for release installs; in a git clone they exit
+with code 3 and point you at git instead.
 
 Settings are CLAUDE_STATUSLINE_* names, read from the config file
 ($CONFIG_FILE)
@@ -230,6 +413,8 @@ case "${1:-}" in
   --init-config) init_config "${2:-}"; exit $? ;;
   --config-path) echo "$CONFIG_FILE"; exit 0 ;;
   --check-update) load_config_file; check_update_command "${2:-}"; exit $? ;;
+  --update) load_config_file; shift; update_command "$@"; exit $? ;;
+  --rollback) rollback_command "${2:-}"; exit $? ;;
   *) echo "claude-statusline: unknown option: $1" >&2; print_help >&2; exit 2 ;;
 esac
 
