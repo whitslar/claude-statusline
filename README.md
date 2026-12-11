@@ -47,7 +47,7 @@ mkdir -p ~/.local/bin && install -m 0755 claude-statusline ~/.local/bin/claude-s
 ~/.local/bin/claude-statusline --version
 ```
 
-On Linux without `shasum`, use `sha256sum -c -` in the check. To install a specific version instead of the latest, replace `latest/download` with `download/<tag>`, e.g. `download/v2.0.0`. **To update**, run the same commands again. Release notes are in [`CHANGELOG.md`](CHANGELOG.md) and on each release.
+On Linux without `shasum`, use `sha256sum -c -` in the check. To install a specific version instead of the latest, replace `latest/download` with `download/<tag>`, e.g. `download/v2.0.0`. `claude-statusline --check-update` checks for a newer release right away (`--json` for scripts). **To update**, run the same commands again. Release notes are in [`CHANGELOG.md`](CHANGELOG.md) and on each release.
 
 ### Clone the repository
 
@@ -110,6 +110,7 @@ Everything the script keeps between runs lives in one folder next to Claude Code
 | `config` | Your settings (optional, see below) |
 | `autobuffer-sizes.json` | Autocompact buffer size detected for each model |
 | `debug.log` | Debug output, when `CLAUDE_STATUSLINE_DEBUG` is on |
+| `update-check` | Result of the last update check |
 
 Short-lived caches (git status, session timing) stay in the system temp folder. Older versions kept `autobuffer-sizes.json` and `statusline-debug.log` directly in `~/.claude`; the buffer sizes are copied into the new folder on first run, and the old files can be deleted.
 
@@ -166,8 +167,10 @@ Every option, for the config file or the command line:
 | `CLAUDE_STATUSLINE_REMOTE` | `1` | `1` = show `󰑔 RC` after the model while Remote Control is connected (nothing otherwise); `0` = hide. Claude Code doesn't pass this to status line scripts, so it's read from the session's state file in `~/.claude/sessions/` (`bridgeSessionId`, which is cleared on disconnect); updates within one refresh |
 | `CLAUDE_STATUSLINE_CHROME` | `1` | `1` = show `󰊯` after the model while Claude in Chrome is on for the session: started with `--chrome`, or `claudeInChromeDefaultEnabled` was true in `~/.claude/settings.json` when the session started (and no `--no-chrome`). Green while the Chrome extension is connected (a `chrome-native-host` process is running), dimmed when it isn't. `0` = hide. Organization or managed policies that turn Claude in Chrome off aren't detected |
 | `CLAUDE_STATUSLINE_PLAN` | `1` | Show `󰈙 plan` after the model when the session has a saved plan (Claude Code saves them as `~/.claude/plans/<name>-of-<session id>.md`). `title` shows the plan's title from its first heading instead (e.g. `󰈙 rpi-upgrade`, up to 30 characters); `0` hides it. Nothing is shown for sessions without a plan |
+| `CLAUDE_STATUSLINE_UPDATE_CHECK` | `1` | Check GitHub for a newer release at most once a day, in the background (a refresh never waits on it), and show `󰚰 v2.1.0` when one is available. The check is a single request to `api.github.com` with a `claude-statusline/<version>` user agent. `0` = no network calls |
+| `CLAUDE_STATUSLINE_UPDATE_COOLDOWN_DAYS` | `7` | Only announce releases at least this many days old, so a bad release has time to be caught and pulled before you're told about it. Drafts and pre-releases are never announced |
 | `CLAUDE_STATUSLINE_FIT` | `1` | `1` = when the line is wider than the terminal, drop lower-priority sections until it fits instead of letting Claude Code cut it off with `…`; `0` = never drop. Uses the `COLUMNS` width Claude Code passes to the script, so it has no effect when you run the script by hand |
-| `CLAUDE_STATUSLINE_DROP_ORDER` | `daily,cost,plan,cache,context_usage,weekly,effort,dir_short,git,chrome,remote,session,dir` | Order in which sections are dropped to fit. `dir_short` shortens the directory to its last folder; `effort` removes the effort level from the model section. The model and `context_remaining` are never dropped |
+| `CLAUDE_STATUSLINE_DROP_ORDER` | `update,daily,cost,plan,cache,context_usage,weekly,effort,dir_short,git,chrome,remote,session,dir` | Order in which sections are dropped to fit. `dir_short` shortens the directory to its last folder; `effort` removes the effort level from the model section. The model and `context_remaining` are never dropped |
 | `CLAUDE_STATUSLINE_WIDTH_RESERVE` | `4` | Columns to leave free at the right: Claude Code adds 4 columns of spacing. If you set `padding` in `statusLine`, add twice its value |
 | `CLAUDE_STATUSLINE_USAGE_COLOR` | `none` | How rate-limit percentages are colored. `none`: same color as the timer. `pace`: by projected usage at reset (green under 80%, yellow under 100%, orange under 120%, red above), falling back to `amount` during the first 10% of a window. `amount`: green under 50%, yellow under 75%, orange under 90%, red at 90%+ |
 | `CLAUDE_STATUSLINE_EFFORT` | `1` | `1` = show the reasoning effort level (`low`, `medium`, `high`, `xhigh`, `max`) next to the model name, colored by level. Hidden when Claude Code doesn't send `effort.level` |
