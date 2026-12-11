@@ -25,6 +25,113 @@ if [[ ! -f "$AUTOBUFFER_FILE" && -f "$CLAUDE_DIR/autobuffer-sizes.json" ]]; then
 fi
 
 # =============================================================================
+# Update check: finds the newest release that is at least
+# CLAUDE_STATUSLINE_UPDATE_COOLDOWN_DAYS old (default 7), so a bad release has
+# time to be caught before anyone is told about it. The status line runs it in
+# the background at most once a day and reads the cached result; it never waits
+# on the network. Settings may come from the config file, so these read them
+# when called, not at startup.
+# =============================================================================
+GITHUB_REPO="whitslar/claude-statusline"
+UPDATE_CHECK_FILE="$STATUSLINE_DIR/update-check"
+UPDATE_CHECK_INTERVAL=86400       # seconds between successful checks
+UPDATE_RETRY_INTERVAL=3600        # seconds before retrying a failed check
+
+# Is version $1 newer than $2? (leading "v" and any "-suffix" ignored)
+version_gt() {
+  local a="${1#v}" b="${2#v}"
+  a="${a%%-*}"; b="${b%%-*}"
+  local IFS=.
+  # shellcheck disable=SC2206  # split on dots on purpose
+  local -a va=($a) vb=($b)
+  local i x y
+  for i in 0 1 2; do
+    x="${va[$i]:-0}"; y="${vb[$i]:-0}"
+    [[ "$x" =~ ^[0-9]+$ ]] || x=0
+    [[ "$y" =~ ^[0-9]+$ ]] || y=0
+    [[ $x -gt $y ]] && return 0
+    [[ $x -lt $y ]] && return 1
+  done
+  return 1
+}
+
+# Asks GitHub for releases and writes the result to UPDATE_CHECK_FILE as
+# key=value lines: checked_at, status (ok/error), latest (tag), published_at.
+# Returns non-zero on failure. CLAUDE_STATUSLINE_RELEASES_URL overrides the API
+# URL for testing.
+run_update_check() {
+  local cooldown_days="${CLAUDE_STATUSLINE_UPDATE_COOLDOWN_DAYS:-7}"
+  [[ "$cooldown_days" =~ ^[0-9]+$ ]] || cooldown_days=7
+  local url="${CLAUDE_STATUSLINE_RELEASES_URL:-https://api.github.com/repos/$GITHUB_REPO/releases?per_page=30}"
+  local now tmp body latest="" status="error"
+  now=$(date +%s)
+  mkdir -p "$STATUSLINE_DIR" 2>/dev/null || return 1
+  tmp="$UPDATE_CHECK_FILE.tmp.$$"
+
+  if body=$(curl -fsSL --max-time 10 -H "Accept: application/vnd.github+json" \
+      -A "claude-statusline/$STATUSLINE_VERSION" "$url" 2>/dev/null); then
+    # Newest non-draft, non-prerelease release published at least cooldown_days ago
+    if latest=$(printf '%s' "$body" | jq -r --argjson now "$now" --argjson days "$cooldown_days" '
+        [ .[] | select((.draft | not) and (.prerelease | not))
+              | {tag: .tag_name, published: (.published_at | fromdateiso8601)}
+              | select(.published <= ($now - $days * 86400)) ]
+        | max_by(.published) // empty | "\(.tag) \(.published)"' 2>/dev/null); then
+      status="ok"
+    fi
+  fi
+
+  {
+    echo "checked_at=$now"
+    echo "status=$status"
+    echo "latest=${latest%% *}"
+    echo "published_at=${latest#* }"
+    echo "cooldown_days=$cooldown_days"
+  } > "$tmp" && mv "$tmp" "$UPDATE_CHECK_FILE"
+  [[ "$status" == "ok" ]]
+}
+
+# Reads UPDATE_CHECK_FILE into UC_* variables (no subprocesses)
+UC_CHECKED_AT=0 UC_STATUS="" UC_LATEST="" UC_PUBLISHED_AT=""
+read_update_check() {
+  UC_CHECKED_AT=0 UC_STATUS="" UC_LATEST="" UC_PUBLISHED_AT=""
+  [[ -f "$UPDATE_CHECK_FILE" ]] || return 1
+  local key value
+  while IFS='=' read -r key value; do
+    case "$key" in
+      checked_at) [[ "$value" =~ ^[0-9]+$ ]] && UC_CHECKED_AT="$value" ;;
+      status) UC_STATUS="$value" ;;
+      latest) UC_LATEST="$value" ;;
+      published_at) UC_PUBLISHED_AT="$value" ;;
+    esac
+  done < "$UPDATE_CHECK_FILE"
+}
+
+# --check-update [--json]: check now and report
+check_update_command() {
+  local json="$1" ok=0
+  run_update_check || ok=1
+  read_update_check
+  local available=false
+  [[ -n "$UC_LATEST" ]] && version_gt "$UC_LATEST" "$STATUSLINE_VERSION" && available=true
+  if [[ "$json" == "--json" ]]; then
+    jq -n --arg current "$STATUSLINE_VERSION" --arg latest "${UC_LATEST#v}" --arg tag "$UC_LATEST" \
+      --argjson available "$available" --arg status "$UC_STATUS" --arg published "$UC_PUBLISHED_AT" \
+      --argjson cooldown "${CLAUDE_STATUSLINE_UPDATE_COOLDOWN_DAYS:-7}" \
+      '{current: $current, latest: (if $latest == "" then null else $latest end),
+        tag: (if $tag == "" then null else $tag end), update_available: $available,
+        published_at: (if $published == "" then null else ($published | tonumber | todate) end),
+        status: $status, cooldown_days: $cooldown}'
+  elif [[ $ok -ne 0 ]]; then
+    echo "Couldn't check for updates (GitHub unreachable or rate-limited); try again later" >&2
+  elif [[ "$available" == "true" ]]; then
+    echo "Update available: $STATUSLINE_VERSION -> ${UC_LATEST#v}"
+  else
+    echo "Up to date: $STATUSLINE_VERSION (newest release at least ${CLAUDE_STATUSLINE_UPDATE_COOLDOWN_DAYS:-7} days old: ${UC_LATEST:-none})"
+  fi
+  return $ok
+}
+
+# =============================================================================
 # Command line. Claude Code runs the script with no arguments (status line
 # mode); the commands below are for people and tools such as a companion
 # plugin. Each exits with 0 on success and non-zero on failure.
@@ -40,6 +147,8 @@ Usage:
   claude-statusline --init-config    Write a config file listing every option
                     [--force]        ...replacing an existing one (a backup is kept)
   claude-statusline --config-path    Print the config file path
+  claude-statusline --check-update   Check GitHub for a newer release
+                    [--json]         ...and print the result as JSON
 
 Settings are CLAUDE_STATUSLINE_* names, read from the config file
 ($CONFIG_FILE)
@@ -78,14 +187,6 @@ init_config() {
   echo "Wrote $CONFIG_FILE"
 }
 
-case "${1:-}" in
-  "") ;;   # status line mode
-  --version|-v) echo "claude-statusline $STATUSLINE_VERSION"; exit 0 ;;
-  --help|-h) print_help; exit 0 ;;
-  --init-config) init_config "${2:-}"; exit $? ;;
-  --config-path) echo "$CONFIG_FILE"; exit 0 ;;
-  *) echo "claude-statusline: unknown option: $1" >&2; print_help >&2; exit 2 ;;
-esac
 
 # =============================================================================
 # Config file. Parsed as NAME=value lines, never executed, so a typo can't run
@@ -121,6 +222,17 @@ load_config_file() {
     fi
   done < "$CONFIG_FILE"
 }
+
+case "${1:-}" in
+  "") ;;   # status line mode
+  --version|-v) echo "claude-statusline $STATUSLINE_VERSION"; exit 0 ;;
+  --help|-h) print_help; exit 0 ;;
+  --init-config) init_config "${2:-}"; exit $? ;;
+  --config-path) echo "$CONFIG_FILE"; exit 0 ;;
+  --check-update) load_config_file; check_update_command "${2:-}"; exit $? ;;
+  *) echo "claude-statusline: unknown option: $1" >&2; print_help >&2; exit 2 ;;
+esac
+
 load_config_file
 
 # Read JSON input from stdin and close stdin to prevent consumption by subprocesses
@@ -189,12 +301,16 @@ exec 0</dev/null
 # CLAUDE_STATUSLINE_PLAN: show when this session has a saved plan (~/.claude/plans/*-of-<session_id>.md)
 #   1 = plan icon and "plan", title = the plan's title from its first heading (up to 30 characters),
 #   0 = hide. Default: 1 (nothing is shown when the session has no plan)
+# CLAUDE_STATUSLINE_UPDATE_CHECK: 1 to check GitHub for a newer release once a day, in the
+#   background, and show it (e.g. 󰚰 v2.1.0); 0 for no network calls. Default: 1
+# CLAUDE_STATUSLINE_UPDATE_COOLDOWN_DAYS: only announce releases at least this many days old,
+#   so a bad release has time to be caught. Default: 7
 # CLAUDE_STATUSLINE_FIT: 1 to drop lower-priority sections when the line is wider than the
 #   terminal (COLUMNS, passed by Claude Code), 0 to never drop. Default: 1
 # CLAUDE_STATUSLINE_DROP_ORDER: comma-separated order in which sections are dropped to fit
-#   Names: daily,cost,plan,cache,context_usage,weekly,effort,dir_short,git,chrome,remote,session,dir
+#   Names: update,daily,cost,plan,cache,context_usage,weekly,effort,dir_short,git,chrome,remote,session,dir
 #   (dir_short shortens the directory to its last folder; model and context_remaining are never dropped)
-#   Default: "daily,cost,plan,cache,context_usage,weekly,effort,dir_short,git,chrome,remote,session,dir"
+#   Default: "update,daily,cost,plan,cache,context_usage,weekly,effort,dir_short,git,chrome,remote,session,dir"
 # CLAUDE_STATUSLINE_WIDTH_RESERVE: columns to leave free (default: 4, the spacing Claude Code adds;
 #   add twice your statusLine padding if you set one)
 # CLAUDE_STATUSLINE_USAGE_COLOR: how to color rate-limit usage percentages
@@ -246,11 +362,12 @@ CACHE_OPTIONS=${CLAUDE_STATUSLINE_CACHE:-"timer,hit,recache"}
 CACHE_WARNING_SECS=300
 REMOTE_ENABLED=${CLAUDE_STATUSLINE_REMOTE:-1}
 CHROME_ENABLED=${CLAUDE_STATUSLINE_CHROME:-1}
+UPDATE_CHECK_ENABLED=${CLAUDE_STATUSLINE_UPDATE_CHECK:-1}
 PLAN_OPTIONS=${CLAUDE_STATUSLINE_PLAN:-1}
 PLANS_DIR="$CLAUDE_DIR/plans"
 SESSIONS_DIR="$CLAUDE_DIR/sessions"
 FIT_ENABLED=${CLAUDE_STATUSLINE_FIT:-1}
-DROP_ORDER=${CLAUDE_STATUSLINE_DROP_ORDER:-"daily,cost,plan,cache,context_usage,weekly,effort,dir_short,git,chrome,remote,session,dir"}
+DROP_ORDER=${CLAUDE_STATUSLINE_DROP_ORDER:-"update,daily,cost,plan,cache,context_usage,weekly,effort,dir_short,git,chrome,remote,session,dir"}
 WIDTH_RESERVE=${CLAUDE_STATUSLINE_WIDTH_RESERVE:-4}
 EFFORT_OPTIONS=${CLAUDE_STATUSLINE_EFFORT:-1}
 GIT_CACHE_TTL=${CLAUDE_STATUSLINE_GIT_CACHE_TTL:-5}
@@ -350,6 +467,7 @@ if [[ "$ICONS_ENABLED" == "1" ]]; then
   ICON_CACHE_WARM="󰈸 "
   ICON_REMOTE="󰑔 "
   ICON_PLAN="󰈙 "
+  ICON_UPDATE="󰚰 "
   ICON_CHROME="󰊯"
   ICON_CACHE_COLD="󰜗 "
   ICON_PIE=("󰝦" "󰪞" "󰪟" "󰪠" "󰪡" "󰪢" "󰪣" "󰪤" "󰪥")
@@ -385,6 +503,7 @@ else
   ICON_CACHE_WARM="cache "
   ICON_REMOTE=""
   ICON_PLAN=""
+  ICON_UPDATE="update "
   ICON_CHROME="chrome"
   ICON_CACHE_COLD="cache "
   ICON_PIE=()
@@ -1725,6 +1844,34 @@ format_plan() {
 }
 
 # =============================================================================
+# Update available (from the cached update check)
+# =============================================================================
+# Starts a background check when the cache is older than a day (an hour after a
+# failure); the result shows on a later refresh. A lock keeps concurrent
+# sessions from checking at the same time.
+format_update() {
+  [[ "$UPDATE_CHECK_ENABLED" == "0" ]] && { echo ""; return; }
+
+  read_update_check
+  local age=$((NOW - UC_CHECKED_AT)) interval=$UPDATE_CHECK_INTERVAL
+  [[ "$UC_STATUS" != "ok" ]] && interval=$UPDATE_RETRY_INTERVAL
+  if [[ $age -ge $interval ]]; then
+    local lock="$UPDATE_CHECK_FILE.lock"
+    # A lock older than 10 minutes is from a check that died; ignore it
+    if [[ -d "$lock" ]] && ! is_cache_valid "$lock" 600; then rmdir "$lock" 2>/dev/null; fi
+    if mkdir -p "$STATUSLINE_DIR" 2>/dev/null && mkdir "$lock" 2>/dev/null; then
+      ( run_update_check; rmdir "$lock" ) >/dev/null 2>&1 &
+    fi
+  fi
+
+  if [[ -z "$UC_LATEST" ]] || ! version_gt "$UC_LATEST" "$STATUSLINE_VERSION"; then
+    echo ""
+    return
+  fi
+  echo "${yellow}${ICON_UPDATE}${UC_LATEST}${reset}${VL:+ available}"
+}
+
+# =============================================================================
 # Main Output
 # =============================================================================
 
@@ -1776,6 +1923,7 @@ CACHE_INFO=$(format_prompt_cache)
 REMOTE_INFO=$(format_remote_control)
 CHROME_INFO=$(format_chrome)
 PLAN_INFO=$(format_plan)
+UPDATE_INFO=$(format_update)
 
 # Helper to trim leading/trailing whitespace
 trim() {
@@ -1814,6 +1962,7 @@ add_section model "$MODEL_EFFORT_TEXT"
 add_section remote "$REMOTE_INFO"
 add_section chrome "$CHROME_INFO"
 add_section plan "$PLAN_INFO"
+add_section update "$UPDATE_INFO"
 add_section context_remaining "$CONTEXT_REMAINING"
 add_section context_usage "$CONTEXT_USAGE"
 add_section cost "$COST_INFO"
