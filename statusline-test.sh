@@ -59,7 +59,6 @@ DIM=$'\e[2m'
 RESET=$'\e[0m'
 CYAN=$'\e[36m'
 YELLOW=$'\e[33m'
-GREEN=$'\e[32m'
 
 print_header() {
   echo ""
@@ -80,6 +79,8 @@ print_test() {
 
   echo "${DIM}  $name${RESET}"
   echo -n "    "
+  # env_vars is a space-separated list of VAR=value pairs: split on purpose
+  # shellcheck disable=SC2086
   echo "$json" | env $env_vars bash "$STATUSLINE" 2>/dev/null
 }
 
