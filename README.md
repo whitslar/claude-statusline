@@ -101,6 +101,18 @@ This switches all icons to plain ASCII characters (e.g., `^`/`v` for ahead/behin
 
 Every option is a `CLAUDE_STATUSLINE_*` setting (listed under [Environment Variables](#environment-variables)). Set them in a config file, as environment variables in the `statusLine` command, or both.
 
+### Files
+
+Everything the script keeps between runs lives in one folder next to Claude Code's settings, `~/.claude/claude-statusline/` (or `$CLAUDE_CONFIG_DIR/claude-statusline/`), so backing up or syncing `~/.claude` covers it:
+
+| File | |
+|---|---|
+| `config` | Your settings (optional, see below) |
+| `autobuffer-sizes.json` | Autocompact buffer size detected for each model |
+| `debug.log` | Debug output, when `CLAUDE_STATUSLINE_DEBUG` is on |
+
+Short-lived caches (git status, session timing) stay in the system temp folder. Older versions kept `autobuffer-sizes.json` and `statusline-debug.log` directly in `~/.claude`; the buffer sizes are copied into the new folder on first run, and the old files can be deleted.
+
 ### Config file
 
 The config file lives at `~/.claude/claude-statusline/config`, next to Claude Code's own settings, so it's backed up and synced along with them. Create it with every option listed and commented out:
@@ -160,7 +172,7 @@ Every option, for the config file or the command line:
 | `CLAUDE_STATUSLINE_USAGE_COLOR` | `none` | How rate-limit percentages are colored. `none`: same color as the timer. `pace`: by projected usage at reset (green under 80%, yellow under 100%, orange under 120%, red above), falling back to `amount` during the first 10% of a window. `amount`: green under 50%, yellow under 75%, orange under 90%, red at 90%+ |
 | `CLAUDE_STATUSLINE_EFFORT` | `1` | `1` = show the reasoning effort level (`low`, `medium`, `high`, `xhigh`, `max`) next to the model name, colored by level. Hidden when Claude Code doesn't send `effort.level` |
 | `CLAUDE_STATUSLINE_DEBUG` | `0` | `1` = show debug info (session timing source, version, model, buffer, raw JSON input) under the status line and write it to the debug log; `log` = write it to the debug log only, keeping the status line clean; `0` = off |
-| `CLAUDE_STATUSLINE_DEBUG_LOG` | `~/.claude/statusline-debug.log` | Debug log path. Each run appends an entry with a timestamp, the debug lines, the rendered status line (without colors) and the raw input; the file is trimmed to its last 2000 lines |
+| `CLAUDE_STATUSLINE_DEBUG_LOG` | `~/.claude/claude-statusline/debug.log` | Debug log path. Each run appends an entry with a timestamp, the debug lines, the rendered status line (without colors) and the raw input; the file is trimmed to its last 2000 lines |
 
 ### Cache TTLs
 
@@ -180,7 +192,7 @@ Percentages in the `CONTEXT_USAGE` section (`pct_used`, `pct_remaining`) are alw
 
 ### Auto-detection (per model)
 
-The script automatically detects the autocompact buffer **per model** by parsing `/context` output logged in `~/.claude/projects/*.jsonl`. It extracts both the model ID (e.g., `claude-opus-4-6`) and buffer size from each `/context` entry, and stores the results in `~/.claude/autobuffer-sizes.json`:
+The script automatically detects the autocompact buffer **per model** by parsing `/context` output logged in `~/.claude/projects/*.jsonl`. It extracts both the model ID (e.g., `claude-opus-4-6`) and buffer size from each `/context` entry, and stores the results in `~/.claude/claude-statusline/autobuffer-sizes.json`:
 
 ```json
 {
