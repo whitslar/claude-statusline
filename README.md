@@ -90,7 +90,8 @@ All options are set via environment variables, prepended to the command in `sett
 | `CLAUDE_STATUSLINE_WEEKLY` | `0` (disabled) | 7-day usage window, shown after the 5-hour one. Comma-separated list, `1` for both, or `0`. Options: `pct` (% of the 7-day limit used, with a pie icon), `timer` (countdown to reset, e.g. `3d4h`). Comes only from `rate_limits.seven_day`, so it's hidden when Claude Code doesn't send it. With `ICONS=0` it's prefixed `7d` |
 | `CLAUDE_STATUSLINE_USAGE_COLOR` | `pace` | How rate-limit percentages are colored. `pace`: by projected usage at reset (green under 80%, yellow under 100%, orange under 120%, red above), falling back to `amount` during the first 10% of a window. `amount`: green under 50%, yellow under 75%, orange under 90%, red at 90%+ |
 | `CLAUDE_STATUSLINE_EFFORT` | `1` | `1` = show the reasoning effort level (`low`, `medium`, `high`, `xhigh`, `max`) next to the model name, colored by level. Hidden when Claude Code doesn't send `effort.level` |
-| `CLAUDE_STATUSLINE_DEBUG` | `0` | `1` = show raw JSON input and session timing debug info |
+| `CLAUDE_STATUSLINE_DEBUG` | `0` | `1` = show debug info (session timing source, version, model, buffer, raw JSON input) under the status line and write it to the debug log; `log` = write it to the debug log only, keeping the status line clean; `0` = off |
+| `CLAUDE_STATUSLINE_DEBUG_LOG` | `~/.claude/statusline-debug.log` | Debug log path. Each run appends an entry with a timestamp, the debug lines, the rendered status line (without colors) and the raw input; the file is trimmed to its last 2000 lines |
 
 ### Cache TTLs
 
