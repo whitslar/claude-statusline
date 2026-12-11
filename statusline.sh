@@ -421,8 +421,9 @@ get_curr_dir() {
 CACHE_DIR="${TMPDIR:-/tmp}/claude-statusline-cache"
 mkdir -p "$CACHE_DIR" 2>/dev/null
 
+# is_cache_valid <file> <ttl seconds>
 is_cache_valid() {
-  local cache_file="$1"
+  local cache_file="$1" ttl="$2"
   if [[ ! -f "$cache_file" ]]; then
     return 1
   fi
@@ -431,7 +432,7 @@ is_cache_valid() {
   local now
   now=$NOW
   file_age=$((now - cache_time))
-  [[ $file_age -lt $GIT_CACHE_TTL ]]
+  [[ $file_age -lt $ttl ]]
 }
 
 # =============================================================================
@@ -561,7 +562,7 @@ collect_git_info() {
   # Cache key: repo path and option set, as a file name (no md5 subprocess)
   local key="${repo_root}|${GIT_OPTIONS}"
   local cache_file="$CACHE_DIR/git-${key//[^a-zA-Z0-9._-]/_}"
-  if is_cache_valid "$cache_file"; then
+  if is_cache_valid "$cache_file" "$GIT_CACHE_TTL"; then
     cat "$cache_file"
     return
   fi
@@ -1028,7 +1029,7 @@ get_daily_stats() {
   fi
 
   # Check cache
-  if is_cache_valid "$DAILY_STATS_CACHE_FILE"; then
+  if is_cache_valid "$DAILY_STATS_CACHE_FILE" "$DAILY_CACHE_TTL"; then
     cat "$DAILY_STATS_CACHE_FILE"
     return
   fi
