@@ -171,6 +171,13 @@ print_test "Weekly usage + timer" "CLAUDE_STATUSLINE_WEEKLY=1"
 print_test "Prompt cache: all options" "CLAUDE_STATUSLINE_CACHE=timer,hit,recache,miss"
 print_test "Prompt cache disabled" "CLAUDE_STATUSLINE_CACHE=0"
 
+print_subheader "Fit to terminal width (COLUMNS)"
+print_test "COLUMNS=200" "COLUMNS=200 CLAUDE_STATUSLINE_WEEKLY=1"
+print_test "COLUMNS=110" "COLUMNS=110 CLAUDE_STATUSLINE_WEEKLY=1"
+print_test "COLUMNS=80" "COLUMNS=80 CLAUDE_STATUSLINE_WEEKLY=1"
+print_test "COLUMNS=50" "COLUMNS=50 CLAUDE_STATUSLINE_WEEKLY=1"
+print_test "COLUMNS=80, FIT=0" "COLUMNS=80 CLAUDE_STATUSLINE_WEEKLY=1 CLAUDE_STATUSLINE_FIT=0"
+
 # ==============================================================================
 print_header "8. GIT OPTIONS (CLAUDE_STATUSLINE_GIT)"
 echo "${DIM}  Note: Git options only show when in a git repository${RESET}"
