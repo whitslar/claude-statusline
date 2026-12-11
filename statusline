@@ -1,13 +1,117 @@
 #!/bin/bash
 # Claude Code Statusline Script
-# Configurable via environment variables
+# Configured with CLAUDE_STATUSLINE_* settings, from a config file and/or
+# environment variables (environment variables win). Run with --help for commands.
 
 STATUSLINE_VERSION="1.1.0" # x-release-please-version
 
-if [[ "$1" == "--version" || "$1" == "-v" ]]; then
-  echo "claude-statusline $STATUSLINE_VERSION"
-  exit 0
-fi
+# Claude Code's config directory, and this tool's folder inside it. Keeping the
+# config and state under ~/.claude means they're backed up and synced along with
+# the rest of Claude Code's settings.
+CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+STATUSLINE_DIR="$CLAUDE_DIR/claude-statusline"
+
+# Config file: NAME=value lines using the CLAUDE_STATUSLINE_* names documented below
+CONFIG_FILE="${CLAUDE_STATUSLINE_CONFIG:-$STATUSLINE_DIR/config}"
+
+# =============================================================================
+# Command line. Claude Code runs the script with no arguments (status line
+# mode); the commands below are for people and tools such as a companion
+# plugin. Each exits with 0 on success and non-zero on failure.
+# =============================================================================
+print_help() {
+  cat <<HELP
+claude-statusline $STATUSLINE_VERSION: a status line for Claude Code
+
+Usage:
+  claude-statusline                  Render the status line from Claude Code's JSON on stdin
+  claude-statusline --version        Print the version
+  claude-statusline --help           Show this help
+  claude-statusline --init-config    Write a config file listing every option
+                    [--force]        ...replacing an existing one (a backup is kept)
+  claude-statusline --config-path    Print the config file path
+
+Settings are CLAUDE_STATUSLINE_* names, read from the config file
+($CONFIG_FILE)
+and from environment variables, which override the file.
+HELP
+}
+
+# Writes a config template: the option documentation from this script's own
+# header, commented out, so it always matches the installed version
+init_config() {
+  local force="$1"
+  if [[ -f "$CONFIG_FILE" && "$force" != "--force" ]]; then
+    echo "Config file already exists: $CONFIG_FILE (use --init-config --force to replace it)" >&2
+    return 1
+  fi
+  mkdir -p "$(dirname "$CONFIG_FILE")" || return 1
+  if [[ -f "$CONFIG_FILE" ]]; then
+    local backup
+    backup="$CONFIG_FILE.bak-$(date +%Y%m%d-%H%M%S)"
+    cp "$CONFIG_FILE" "$backup" || return 1
+    echo "Backed up the existing config to $backup"
+  fi
+  {
+    echo "# claude-statusline config (written by $STATUSLINE_VERSION)"
+    echo "#"
+    echo "# One setting per line as NAME=value, for example:"
+    echo "#   CLAUDE_STATUSLINE_WEEKLY=1"
+    echo "#   CLAUDE_STATUSLINE_GIT=branch,ahead_behind,dirty"
+    echo "# Lines starting with # are ignored. Environment variables (for example in"
+    echo "# the statusLine command in ~/.claude/settings.json) override values here."
+    echo "#"
+    echo "# Every option:"
+    echo "#"
+    sed -n '/^# CLAUDE_STATUSLINE_DEBUG: /,/^$/p' "${BASH_SOURCE[0]}" | sed '/^$/d'
+  } > "$CONFIG_FILE" || return 1
+  echo "Wrote $CONFIG_FILE"
+}
+
+case "${1:-}" in
+  "") ;;   # status line mode
+  --version|-v) echo "claude-statusline $STATUSLINE_VERSION"; exit 0 ;;
+  --help|-h) print_help; exit 0 ;;
+  --init-config) init_config "${2:-}"; exit $? ;;
+  --config-path) echo "$CONFIG_FILE"; exit 0 ;;
+  *) echo "claude-statusline: unknown option: $1" >&2; print_help >&2; exit 2 ;;
+esac
+
+# =============================================================================
+# Config file. Parsed as NAME=value lines, never executed, so a typo can't run
+# a command. Only CLAUDE_STATUSLINE_* names are accepted, and a setting already
+# in the environment (e.g. from settings.json) wins over the file.
+# =============================================================================
+CONFIG_FROM_FILE=""      # names set from the file (for debug output)
+CONFIG_OVERRIDDEN=""     # names in the file that the environment overrode
+CONFIG_IGNORED=0         # lines that aren't comments, blank, or valid settings
+load_config_file() {
+  [[ -f "$CONFIG_FILE" ]] || return 0
+  local line name value
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line#"${line%%[![:space:]]*}"}"   # trim leading whitespace
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    line="${line#export }"
+    if [[ "$line" =~ ^(CLAUDE_STATUSLINE_[A-Z0-9_]+)=(.*)$ ]]; then
+      name="${BASH_REMATCH[1]}"
+      value="${BASH_REMATCH[2]}"
+      value="${value%"${value##*[![:space:]]}"}"   # trim trailing whitespace
+      # Strip one pair of matching surrounding quotes
+      if [[ "$value" =~ ^\"(.*)\"$ || "$value" =~ ^\'(.*)\'$ ]]; then
+        value="${BASH_REMATCH[1]}"
+      fi
+      if [[ -n "${!name+x}" ]]; then
+        CONFIG_OVERRIDDEN+="${CONFIG_OVERRIDDEN:+,}${name#CLAUDE_STATUSLINE_}"
+      else
+        printf -v "$name" '%s' "$value"
+        CONFIG_FROM_FILE+="${CONFIG_FROM_FILE:+,}${name#CLAUDE_STATUSLINE_}"
+      fi
+    else
+      CONFIG_IGNORED=$((CONFIG_IGNORED + 1))
+    fi
+  done < "$CONFIG_FILE"
+}
+load_config_file
 
 # Read JSON input from stdin and close stdin to prevent consumption by subprocesses
 input=$(cat)
@@ -18,6 +122,7 @@ exec 0</dev/null
 # =============================================================================
 # CLAUDE_STATUSLINE_DEBUG: 1=show debug info and write it to the debug log, log=write it to
 #   the debug log only, 0=off (default: 0)
+# CLAUDE_STATUSLINE_CONFIG: config file path, environment only (default: ~/.claude/claude-statusline/config)
 # CLAUDE_STATUSLINE_DEBUG_LOG: debug log path (default: ~/.claude/statusline-debug.log)
 #   Each run appends an entry; the file is trimmed to its last 2000 lines
 # CLAUDE_STATUSLINE_COLORS: 1=enabled, 0=disabled (default: 1)
@@ -1788,6 +1893,13 @@ if [[ -n "$DEBUG_INFO" ]]; then
     fi
   fi
   debug_lines+=("Version: ${STATUSLINE_VERSION} | Model ID: ${MODEL_ID:-unknown} | Autocompact buffer: ${AUTOCOMPACT_BUFFER} tokens")
+  if [[ -f "$CONFIG_FILE" ]]; then
+    config_debug="Config: $CONFIG_FILE | from file: ${CONFIG_FROM_FILE:-none} | overridden by environment: ${CONFIG_OVERRIDDEN:-none}"
+    [[ $CONFIG_IGNORED -gt 0 ]] && config_debug+=" | ignored lines: $CONFIG_IGNORED"
+    debug_lines+=("$config_debug")
+  else
+    debug_lines+=("Config: none ($CONFIG_FILE)")
+  fi
   [[ -n "$FIT_DEBUG" ]] && debug_lines+=("Fit: ${FIT_DEBUG}")
   debug_lines+=("Remote Control: $([[ -n "$REMOTE_INFO" ]] && echo connected || echo "not connected")")
   [[ "$CHROME_ENABLED" != "0" && -n "$SESSION_STATE_FILE" && -f "$CACHE_DIR/chrome-debug-${SESSION_ID}" ]] && \
