@@ -52,8 +52,8 @@ jobs:
           name="claude-statusline-${VERSION}"
           mkdir dist
           git archive --format=tar.gz --prefix="${name}/" -o "dist/${name}.tar.gz" HEAD \
-            statusline.sh statusline-test.sh README.md CHANGELOG.md
-          cp statusline.sh dist/statusline.sh
+            statusline statusline-test.sh README.md CHANGELOG.md
+          cp statusline dist/claude-statusline
           (cd dist && sha256sum -- * > SHA256SUMS)
           ls -l dist
 

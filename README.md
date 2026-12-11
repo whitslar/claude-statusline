@@ -17,7 +17,7 @@ A configurable statusline script for [Claude Code](https://claude.ai/code) that 
 
    ```bash
    git clone https://github.com/whitslar/claude-statusline.git ~/claude-statusline
-   chmod +x ~/claude-statusline/statusline.sh
+   chmod +x ~/claude-statusline/statusline
    ```
 
 2. Configure Claude Code to use it. Open (or create) your settings file at `~/.claude/settings.json` and add:
@@ -26,7 +26,7 @@ A configurable statusline script for [Claude Code](https://claude.ai/code) that 
    {
      "statusLine": {
        "type": "command",
-       "command": "~/claude-statusline/statusline.sh",
+       "command": "~/claude-statusline/statusline",
        "refreshInterval": 30
      }
    }
@@ -42,7 +42,7 @@ A configurable statusline script for [Claude Code](https://claude.ai/code) that 
    git -C ~/claude-statusline pull
    ```
 
-   To stay on a released version instead of the latest commit, check out a tag (e.g. `git -C ~/claude-statusline checkout v1.1.0`), or download `statusline.sh` from the [Releases](https://github.com/whitslar/claude-statusline/releases) page. Check which version you're running with `~/claude-statusline/statusline.sh --version`.
+   To stay on a released version instead of the latest commit, check out a tag (e.g. `git -C ~/claude-statusline checkout v1.1.0`), or download `statusline` from the [Releases](https://github.com/whitslar/claude-statusline/releases) page. Check which version you're running with `~/claude-statusline/statusline --version`.
 
 ## Disabling Icons
 
@@ -52,7 +52,7 @@ If you don't have a Nerd Font installed, the default icons will render as missin
 {
   "statusLine": {
     "type": "command",
-    "command": "CLAUDE_STATUSLINE_ICONS=0 ~/claude-statusline/statusline.sh"
+    "command": "CLAUDE_STATUSLINE_ICONS=0 ~/claude-statusline/statusline"
   }
 }
 ```
@@ -67,7 +67,7 @@ All options are set via environment variables, prepended to the command in `sett
 {
   "statusLine": {
     "type": "command",
-    "command": "CLAUDE_STATUSLINE_ICONS=0 CLAUDE_STATUSLINE_COST=\"total_usd,duration\" CLAUDE_STATUSLINE_DAILY=\"messages,sessions\" ~/claude-statusline/statusline.sh"
+    "command": "CLAUDE_STATUSLINE_ICONS=0 CLAUDE_STATUSLINE_COST=\"total_usd,duration\" CLAUDE_STATUSLINE_DAILY=\"messages,sessions\" ~/claude-statusline/statusline"
   }
 }
 ```
@@ -141,13 +141,13 @@ Autocompact buffer size not found. Run /context once in Claude Code to auto-dete
 Set `CLAUDE_STATUSLINE_AUTOCOMPACT_BUFFER` to skip auto-detection and use a fixed value for all models:
 
 ```json
-"command": "CLAUDE_STATUSLINE_AUTOCOMPACT_BUFFER=33000 ~/claude-statusline/statusline.sh"
+"command": "CLAUDE_STATUSLINE_AUTOCOMPACT_BUFFER=33000 ~/claude-statusline/statusline"
 ```
 
 Set to `0` to disable the buffer adjustment entirely (percentages and token counts will reflect the raw context window, and the "not found" error is suppressed):
 
 ```json
-"command": "CLAUDE_STATUSLINE_AUTOCOMPACT_BUFFER=0 ~/claude-statusline/statusline.sh"
+"command": "CLAUDE_STATUSLINE_AUTOCOMPACT_BUFFER=0 ~/claude-statusline/statusline"
 ```
 
 The buffer affects the `CONTEXT_REMAINING` section when `CLAUDE_STATUSLINE_CONTEXT_REMAINING_USE_AUTOCOMPACT=1` (the default), and the `tokens_until_autocompact` option of `CONTEXT_USAGE`.
@@ -164,17 +164,17 @@ Model ID: claude-opus-4-6 | Autocompact buffer: 33000 tokens
 
 **Minimal (no icons, context only):**
 ```json
-"command": "CLAUDE_STATUSLINE_ICONS=0 CLAUDE_STATUSLINE_GIT=0 CLAUDE_STATUSLINE_CONTEXT_USAGE=pct_remaining ~/claude-statusline/statusline.sh"
+"command": "CLAUDE_STATUSLINE_ICONS=0 CLAUDE_STATUSLINE_GIT=0 CLAUDE_STATUSLINE_CONTEXT_USAGE=pct_remaining ~/claude-statusline/statusline"
 ```
 
 **Full monitoring:**
 ```json
-"command": "CLAUDE_STATUSLINE_CONTEXT_USAGE=\"battery_icon,pct_remaining\" CLAUDE_STATUSLINE_COST=\"total_usd,lines_changed\" CLAUDE_STATUSLINE_DAILY=\"messages,sessions\" ~/claude-statusline/statusline.sh"
+"command": "CLAUDE_STATUSLINE_CONTEXT_USAGE=\"battery_icon,pct_remaining\" CLAUDE_STATUSLINE_COST=\"total_usd,lines_changed\" CLAUDE_STATUSLINE_DAILY=\"messages,sessions\" ~/claude-statusline/statusline"
 ```
 
 **Developer focus (git + compact context):**
 ```json
-"command": "CLAUDE_STATUSLINE_GIT=\"branch,dirty,add_remove\" CLAUDE_STATUSLINE_CONTEXT_USAGE=battery_icon ~/claude-statusline/statusline.sh"
+"command": "CLAUDE_STATUSLINE_GIT=\"branch,dirty,add_remove\" CLAUDE_STATUSLINE_CONTEXT_USAGE=battery_icon ~/claude-statusline/statusline"
 ```
 
 ## Testing
@@ -188,7 +188,7 @@ Run the visual test matrix to preview all option combinations:
 Or test manually with sample JSON:
 
 ```bash
-echo '{"model":{"id":"claude-opus-4-6","display_name":"Opus 4.6"},"workspace":{"current_dir":"/tmp/test"},"context_window":{"used_percentage":42,"remaining_percentage":58,"total_input_tokens":85000,"total_output_tokens":12000,"context_window_size":200000},"cost":{"total_cost_usd":0.42,"total_duration_ms":135000,"total_lines_added":156,"total_lines_removed":23}}' | ./statusline.sh
+echo '{"model":{"id":"claude-opus-4-6","display_name":"Opus 4.6"},"workspace":{"current_dir":"/tmp/test"},"context_window":{"used_percentage":42,"remaining_percentage":58,"total_input_tokens":85000,"total_output_tokens":12000,"context_window_size":200000},"cost":{"total_cost_usd":0.42,"total_duration_ms":135000,"total_lines_added":156,"total_lines_removed":23}}' | ./statusline
 ```
 
 ## Versioning and Releases
@@ -198,10 +198,10 @@ This project follows [Semantic Versioning](https://semver.org/) and [Conventiona
 1. Every push to `main` opens or updates a release PR that bumps the version and updates `CHANGELOG.md`, based on the commits since the last release: `fix:` → patch, `feat:` → minor, `!` or a `BREAKING CHANGE:` footer → major.
 2. Merging the release PR tags the release and publishes it on GitHub, with these artifacts attached:
    - `claude-statusline-<version>.tar.gz`: the script, test matrix, README and changelog
-   - `statusline.sh`: the script on its own
+   - `claude-statusline`: the script on its own
    - `SHA256SUMS`: checksums for both
 
-The version lives in `version.txt` and in `STATUSLINE_VERSION` at the top of `statusline.sh`; release-please updates both.
+The version lives in `version.txt` and in `STATUSLINE_VERSION` at the top of `statusline`; release-please updates both.
 
 ## Contributing
 
