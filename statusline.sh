@@ -2,6 +2,13 @@
 # Claude Code Statusline Script
 # Configurable via environment variables
 
+STATUSLINE_VERSION="1.0.0" # x-release-please-version
+
+if [[ "$1" == "--version" || "$1" == "-v" ]]; then
+  echo "claude-statusline $STATUSLINE_VERSION"
+  exit 0
+fi
+
 # Read JSON input from stdin and close stdin to prevent consumption by subprocesses
 input=$(cat)
 exec 0</dev/null
@@ -1298,7 +1305,7 @@ if [[ -n "$DEBUG_INFO" ]]; then
       output+=$'\n'"${reset}Session: ${session_debug}${reset}"
     fi
   fi
-  output+=$'\n'"${reset}Model ID: ${MODEL_ID:-unknown} | Autocompact buffer: ${AUTOCOMPACT_BUFFER} tokens${reset}"
+  output+=$'\n'"${reset}Version: ${STATUSLINE_VERSION} | Model ID: ${MODEL_ID:-unknown} | Autocompact buffer: ${AUTOCOMPACT_BUFFER} tokens${reset}"
   output+=$'\n'"${reset}Input: ${DEBUG_INFO}${reset}"
 fi
 
