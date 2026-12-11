@@ -44,11 +44,13 @@ exec 0</dev/null
 # CLAUDE_STATUSLINE_SESSION: 5-hour usage window. Comma-separated list, 1 for the default, or 0 to disable
 #   Options: pct,timer
 #   pct: % of the 5-hour rate limit used, with a pie icon (needs rate_limits: Pro/Max/Ultra)
-#   timer: time until the window resets. Uses rate_limits.five_hour.resets_at when present,
-#     otherwise estimates from the most recent activity in ~/.claude/projects/*.jsonl
+#   timer: time until the window resets. Uses rate_limits.five_hour.resets_at when present.
+#     Hidden when rate_limits is sent without a five_hour window (no 5-hour limit applies);
+#     with no rate_limits at all, estimates from the most recent activity in ~/.claude/projects/*.jsonl
 #   Default: "pct,timer" (1 is the same)
 # CLAUDE_STATUSLINE_WEEKLY: 7-day usage window. Comma-separated list, 1 for both, or 0 to disable
 #   Options: pct,timer (from rate_limits.seven_day; hidden when Claude Code doesn't send it)
+#   This is the overall weekly limit; model-specific weekly limits (e.g. Fable's) are only in /usage
 #   Default: 0 (disabled)
 # CLAUDE_STATUSLINE_USAGE_COLOR: how to color rate-limit usage percentages
 #   pace: by projected usage at reset (are you on track to hit the limit?)
@@ -1271,13 +1273,17 @@ format_session_usage() {
   now=$(get_current_time)
 
   # Prefer the exact usage and reset time Claude Code provides (Pro/Max/Ultra,
-  # after the first API response). Fall back to estimating the reset time from
-  # transcript activity; the percentage has no fallback.
+  # after the first API response). If rate_limits is sent without a five_hour
+  # window, the account has no 5-hour limit to count down to, so show nothing.
+  # Only with no rate_limits at all (e.g. API key users) fall back to estimating
+  # the reset time from transcript activity; the percentage has no fallback.
   local window
   window=$(get_rate_limit_window five_hour "$now")
   if [[ -n "$window" ]]; then
     read -r pct reset_secs <<< "$window"
     session_debug_line="source: rate_limits.five_hour | used: ${pct}% | reset_in: ${reset_secs}s"
+  elif [[ "$(echo "$input" | jq -r 'has("rate_limits") and .rate_limits != null')" == "true" ]]; then
+    session_debug_line="source: none | rate_limits has no five_hour window, so nothing is shown"
   elif [[ ",$SESSION_OPTIONS," == *",timer,"* ]]; then
     local session_data
     session_data=$(calculate_session_usage)
