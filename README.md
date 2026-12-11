@@ -13,11 +13,30 @@ A configurable statusline script for [Claude Code](https://claude.ai/code) that 
 
 ## Installation
 
-Pick one of two ways to install, then configure Claude Code.
+Requires `bash`, `jq` and `curl`.
 
-### Option 1: Download a release (recommended)
+### Quick install
 
-Each [release](https://github.com/whitslar/claude-statusline/releases) has the script as a single file, `claude-statusline`, and a `SHA256SUMS` file to verify it. This installs the latest release to `~/.local/bin`:
+```bash
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/whitslar/claude-statusline/main/install.sh)"
+```
+
+The [installer](install.sh) downloads the latest release, verifies it against the release's `SHA256SUMS` (nothing is installed on a mismatch), installs it to `~/.local/bin/claude-statusline`, and asks before pointing the `statusLine` setting in `~/.claude/settings.json` at it. It backs up your settings first and keeps your other settings. Run it again to update.
+
+It reads a few environment variables, set before `/bin/bash`:
+
+| Variable | Default | |
+|---|---|---|
+| `CLAUDE_STATUSLINE_VERSION` | `latest` | Release tag to install, e.g. `v2.0.0` |
+| `CLAUDE_STATUSLINE_INSTALL_DIR` | `~/.local/bin` | Where to install |
+| `CLAUDE_STATUSLINE_CONFIGURE` | ask | `yes` to update `settings.json` without asking, `no` to leave it alone |
+| `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code's config directory |
+
+To read the installer before running it (a good habit with any `curl`-based installer), open [install.sh](install.sh), or install by hand as below.
+
+### Manual install from a release
+
+Each [release](https://github.com/whitslar/claude-statusline/releases) has the script as a single file, `claude-statusline`, and a `SHA256SUMS` file to verify it. This does what the installer does, step by step, except for editing your settings:
 
 ```bash
 cd "$(mktemp -d)"
@@ -28,11 +47,9 @@ mkdir -p ~/.local/bin && install -m 0755 claude-statusline ~/.local/bin/claude-s
 ~/.local/bin/claude-statusline --version
 ```
 
-On Linux without `shasum`, use `sha256sum -c -` in the check. To install a specific version instead of the latest, replace `latest/download` with `download/<tag>`, e.g. `download/v2.0.0`.
+On Linux without `shasum`, use `sha256sum -c -` in the check. To install a specific version instead of the latest, replace `latest/download` with `download/<tag>`, e.g. `download/v2.0.0`. **To update**, run the same commands again. Release notes are in [`CHANGELOG.md`](CHANGELOG.md) and on each release.
 
-**To update**, run the same commands again. Release notes are in [`CHANGELOG.md`](CHANGELOG.md) and on each release.
-
-### Option 2: Clone the repository
+### Clone the repository
 
 Use this to follow the latest changes on `main` or to contribute:
 
@@ -45,7 +62,7 @@ git clone https://github.com/whitslar/claude-statusline.git ~/claude-statusline
 
 ### Configure Claude Code
 
-1. Open (or create) `~/.claude/settings.json` and add a `statusLine` pointing at where you installed the script:
+1. The quick install does this for you if you say yes. Otherwise, open (or create) `~/.claude/settings.json` and add a `statusLine` pointing at where you installed the script:
 
    ```json
    {
