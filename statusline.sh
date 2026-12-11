@@ -281,43 +281,92 @@ fi
 # =============================================================================
 # Returns label text if VERBOSE=1, empty string otherwise
 verbose_label() { if [[ "$VERBOSE" == "1" ]]; then echo " $1"; fi; }
-# Returns current time (or DEBUG_TIME if set for testing)
-get_current_time() {
-  if [[ -n "$DEBUG_TIME" ]]; then
-    echo "$DEBUG_TIME"
-  else
-    date +%s
-  fi
+# VL is non-empty when VERBOSE=1, so "${VL:+ label}" adds a label without forking a subshell
+VL=""; [[ "$VERBOSE" == "1" ]] && VL=1
+# Current time, read once per run (or DEBUG_TIME if set for testing)
+NOW=${DEBUG_TIME:-$(date +%s)}
+get_current_time() { echo "$NOW"; }
+
+# -----------------------------------------------------------------------------
+# Parse the JSON input once. Every field the script uses is extracted in a
+# single jq call into J_* shell variables (jq startup is ~20 ms, so one call
+# per field used to dominate the run time). Values are @sh-quoted for eval.
+# -----------------------------------------------------------------------------
+J_MODEL_ID="" J_MODEL_NAME="Unknown" J_EFFORT="" J_CURRENT_DIR="" J_PROJECT_DIR="" J_CWD=""
+J_VERSION="" J_SESSION_ID="" J_COST=0 J_DURATION=0 J_LINES_ADDED=0 J_LINES_REMOVED=0
+J_INPUT_TOKENS=0 J_OUTPUT_TOKENS=0 J_CONTEXT_SIZE=200000 J_CURRENT_TOKENS=0 J_USED_PCT_X100=""
+J_HAS_RATE_LIMITS=false J_RL5_PCT="" J_RL5_RESETS="" J_RL7_PCT="" J_RL7_RESETS=""
+J_PC_PRESENT=false J_PC_OBSERVED=false J_PC_EXPIRES=null J_PC_HIT=null J_PC_RECACHE=null J_PC_CAUSES=null
+J_AUTOBUFFER=""
+
+parse_input() {
+  local autobuffer_args=(--argjson ab '[{}]')
+  [[ -f "${HOME}/.claude/autobuffer-sizes.json" ]] && \
+    autobuffer_args=(--slurpfile ab "${HOME}/.claude/autobuffer-sizes.json")
+  echo "$input" | jq -r "${autobuffer_args[@]}" '
+    def str: if . == null then "" else tostring end;
+    def int_or_empty: if type == "number" then (. + 0.5 | floor | tostring) else "" end;
+    (.context_window // {}) as $cw
+    | (.rate_limits) as $rl
+    | (.prompt_cache) as $pc
+    | {
+        MODEL_ID: (.model.id | str),
+        MODEL_NAME: (.model.display_name // "Unknown" | str),
+        EFFORT: (.effort.level | str),
+        CURRENT_DIR: (.workspace.current_dir | str),
+        PROJECT_DIR: (.workspace.project_dir | str),
+        CWD: (.cwd | str),
+        VERSION: (.version | str),
+        SESSION_ID: (.session_id | str),
+        COST: (.cost.total_cost_usd // 0 | str),
+        DURATION: (.cost.total_duration_ms // 0 | str),
+        LINES_ADDED: (.cost.total_lines_added // 0 | str),
+        LINES_REMOVED: (.cost.total_lines_removed // 0 | str),
+        INPUT_TOKENS: ($cw.total_input_tokens // 0 | str),
+        OUTPUT_TOKENS: ($cw.total_output_tokens // 0 | str),
+        CONTEXT_SIZE: ($cw.context_window_size // 200000 | str),
+        # Official formula: input + cache creation + cache read; total_input_tokens without current_usage
+        CURRENT_TOKENS: (if $cw.current_usage != null
+          then ($cw.current_usage | .input_tokens + .cache_creation_input_tokens + .cache_read_input_tokens)
+          else ($cw.total_input_tokens // 0) end | str),
+        USED_PCT_X100: ($cw.used_percentage | if type == "number" then (. * 100 | int_or_empty) else "" end),
+        HAS_RATE_LIMITS: ($rl != null | str),
+        RL5_PCT: ($rl.five_hour.used_percentage | int_or_empty),
+        RL5_RESETS: ($rl.five_hour.resets_at | if type == "number" then (floor | tostring) else "" end),
+        RL7_PCT: ($rl.seven_day.used_percentage | int_or_empty),
+        RL7_RESETS: ($rl.seven_day.resets_at | if type == "number" then (floor | tostring) else "" end),
+        PC_PRESENT: ($pc != null | str),
+        PC_OBSERVED: ($pc.caching_observed // false | str),
+        PC_EXPIRES: ($pc.expires_at // "null" | str),
+        PC_HIT: (if $pc.hit_ratio == null then "null" else ($pc.hit_ratio * 100 + 0.5 | floor | tostring) end),
+        PC_RECACHE: ($pc.recache_tokens_if_cold // "null" | str),
+        PC_CAUSES: (($pc.last_miss_cause.causes // []) | if length == 0 then "null" else join(",") end),
+        AUTOBUFFER: ($ab[0][.model.id // ""] // "" | str)
+      }
+    | to_entries[] | "J_\(.key)=\(.value | @sh)"' 2>/dev/null
 }
+eval "$(parse_input)"
 
 get_debug_info() { if [[ "$SHOW_DEBUG_INFO" == "1" ]]; then echo "$input"; fi; }
-get_model_id() { echo "$input" | jq -r '.model.id // empty'; }
-get_model_name() { echo "$input" | jq -r '.model.display_name // "Unknown"'; }
-get_effort_level() { echo "$input" | jq -r '.effort.level // empty'; }
-get_current_dir() { echo "$input" | jq -r '.workspace.current_dir // empty'; }
-get_project_dir() { echo "$input" | jq -r '.workspace.project_dir // empty'; }
-get_cwd() { echo "$input" | jq -r '.cwd // empty'; }
-get_version() { echo "$input" | jq -r '.version // empty'; }
-get_cost() { echo "$input" | jq -r '.cost.total_cost_usd // 0'; }
-get_duration() { echo "$input" | jq -r '.cost.total_duration_ms // 0'; }
-get_lines_added() { echo "$input" | jq -r '.cost.total_lines_added // 0'; }
-get_lines_removed() { echo "$input" | jq -r '.cost.total_lines_removed // 0'; }
-get_input_tokens() { echo "$input" | jq -r '.context_window.total_input_tokens // 0'; }
-get_output_tokens() { echo "$input" | jq -r '.context_window.total_output_tokens // 0'; }
-get_context_window_size() { echo "$input" | jq -r '.context_window.context_window_size // 200000'; }
+get_model_id() { echo "$J_MODEL_ID"; }
+get_model_name() { echo "$J_MODEL_NAME"; }
+get_effort_level() { echo "$J_EFFORT"; }
+get_current_dir() { echo "$J_CURRENT_DIR"; }
+get_project_dir() { echo "$J_PROJECT_DIR"; }
+get_cwd() { echo "$J_CWD"; }
+get_version() { echo "$J_VERSION"; }
+get_cost() { echo "$J_COST"; }
+get_duration() { echo "$J_DURATION"; }
+get_lines_added() { echo "$J_LINES_ADDED"; }
+get_lines_removed() { echo "$J_LINES_REMOVED"; }
+get_input_tokens() { echo "$J_INPUT_TOKENS"; }
+get_output_tokens() { echo "$J_OUTPUT_TOKENS"; }
+get_context_window_size() { echo "$J_CONTEXT_SIZE"; }
 
 # Get current context usage using official formula from docs:
 # input_tokens + cache_creation_input_tokens + cache_read_input_tokens
-get_current_usage_tokens() {
-  local usage
-  usage=$(echo "$input" | jq -r '.context_window.current_usage // null')
-  if [[ "$usage" != "null" ]]; then
-    echo "$usage" | jq -r '.input_tokens + .cache_creation_input_tokens + .cache_read_input_tokens'
-  else
-    # Fallback to total_input_tokens if current_usage not available
-    echo "$input" | jq -r '.context_window.total_input_tokens // 0'
-  fi
-}
+# (computed in parse_input; falls back to total_input_tokens without current_usage)
+get_current_usage_tokens() { echo "$J_CURRENT_TOKENS"; }
 
 # Percentage of the model's full context window, rounded (ignores autocompact).
 # Claude Code's used_percentage is relative to the auto-compact window since
@@ -335,28 +384,29 @@ pct_of() {
 # used_percentage (within rounding), use it exactly; otherwise estimate.
 get_autocompact_window() {
   local context_size="$1" tokens="$2"
-  local used_pct
-  used_pct=$(echo "$input" | jq -r '.context_window.used_percentage // empty')
+  local p100="$J_USED_PCT_X100"   # used_percentage x 100, as an integer
 
-  if [[ -z "$used_pct" || $tokens -le 0 || $context_size -le 0 ]]; then
+  if [[ -z "$p100" || $tokens -le 0 || $context_size -le 0 || $p100 -le 0 ]]; then
     echo "$context_size"
     return
   fi
 
-  awk -v t="$tokens" -v c="$context_size" -v p="$used_pct" 'BEGIN {
-    if (p <= 0) { print c; exit }
-    full = t * 100 / c
-    # Consistent with the full window (allow for integer rounding of p)
-    if (full - p < 1 && p - full < 1) { print c; exit }
-    w = int(t * 100 / p)
-    if (w > c) w = c
-    print w
-  }'
+  # Fixed-point (x100) so it stays in shell arithmetic
+  local full100=$((tokens * 10000 / context_size))
+  local diff=$((full100 - p100))
+  # Consistent with the full window (allow for integer rounding of used_percentage)
+  if [[ $diff -gt -100 && $diff -lt 100 ]]; then
+    echo "$context_size"
+    return
+  fi
+  local w=$((tokens * 10000 / p100))
+  [[ $w -gt $context_size ]] && w=$context_size
+  echo "$w"
 }
 
 get_curr_dir() {
   local dir
-  dir=$(get_current_dir)
+  dir=$J_CURRENT_DIR
   # Abbreviate home directory to ~
   if [[ "$dir" == "${HOME}"* ]]; then
     echo "~${dir#"${HOME}"}"
@@ -371,13 +421,6 @@ get_curr_dir() {
 CACHE_DIR="${TMPDIR:-/tmp}/claude-statusline-cache"
 mkdir -p "$CACHE_DIR" 2>/dev/null
 
-get_cache_file() {
-  local repo_path="$1"
-  local hash
-  hash=$(echo "$repo_path" | md5 2>/dev/null || echo "$repo_path" | md5sum 2>/dev/null | cut -d' ' -f1)
-  echo "$CACHE_DIR/git-$hash"
-}
-
 is_cache_valid() {
   local cache_file="$1"
   if [[ ! -f "$cache_file" ]]; then
@@ -386,7 +429,7 @@ is_cache_valid() {
   local cache_time file_age
   cache_time=$(stat -f %m "$cache_file" 2>/dev/null || stat -c %Y "$cache_file" 2>/dev/null)
   local now
-  now=$(get_current_time)
+  now=$NOW
   file_age=$((now - cache_time))
   [[ $file_age -lt $GIT_CACHE_TTL ]]
 }
@@ -437,14 +480,10 @@ scan_and_update_autobuffers() {
 detect_autocompact_buffer() {
   local model_id="$1"
 
-  # Check persistent cache for current model
-  if [[ -n "$model_id" && -f "$AUTOBUFFER_FILE" ]]; then
-    local cached
-    cached=$(jq -r --arg model "$model_id" '.[$model] // empty' "$AUTOBUFFER_FILE" 2>/dev/null)
-    if [[ -n "$cached" ]]; then
-      echo "$cached"
-      return
-    fi
+  # Check persistent cache for current model (already looked up by parse_input)
+  if [[ -n "$model_id" && -n "$J_AUTOBUFFER" ]]; then
+    echo "$J_AUTOBUFFER"
+    return
   fi
 
   # Scan jsonl files and update autobuffer-sizes.json
@@ -453,7 +492,7 @@ detect_autocompact_buffer() {
   if [[ -f "$AUTOBUFFER_SCAN_MARKER" ]]; then
     local cache_time now file_age
     cache_time=$(stat -f %m "$AUTOBUFFER_SCAN_MARKER" 2>/dev/null || stat -c %Y "$AUTOBUFFER_SCAN_MARKER" 2>/dev/null)
-    now=$(get_current_time)
+    now=$NOW
     file_age=$((now - cache_time))
     [[ $file_age -lt 3600 ]] && should_scan=0
   fi
@@ -491,7 +530,7 @@ detect_autocompact_buffer() {
 }
 
 # Resolve autocompact buffer: explicit env var wins, otherwise auto-detect per model
-MODEL_ID=$(get_model_id)
+MODEL_ID=$J_MODEL_ID
 AUTOCOMPACT_NOT_FOUND=0
 if [[ "$AUTOCOMPACT_BUFFER" == "auto" ]]; then
   AUTOCOMPACT_BUFFER=$(detect_autocompact_buffer "$MODEL_ID")
@@ -504,118 +543,97 @@ fi
 # =============================================================================
 # Git Information Functions
 # =============================================================================
-is_git_repo() {
-  git rev-parse --git-dir > /dev/null 2>&1
-}
+# Git data in as few git calls as possible: rev-parse (repo check, root, git
+# dir) and one `git status --porcelain=v2 --branch` give branch, ahead/behind,
+# staged, modified, untracked and dirty; the stash count is read from the stash
+# reflog. add_remove (two `git diff --numstat` calls) and hash run only when
+# those options are on. Results are cached per repo and option set.
 
-get_git_root() {
-  git rev-parse --show-toplevel 2>/dev/null
-}
-
-get_git_branch() {
-  git branch --show-current 2>/dev/null || git rev-parse --short HEAD 2>/dev/null
-}
-
-get_git_ahead_behind() {
-  local upstream
-  upstream=$(git rev-parse --abbrev-ref '@{upstream}' 2>/dev/null)
-  if [[ -z "$upstream" ]]; then
-    echo ""
-    return
-  fi
-  local ahead behind
-  ahead=$(git rev-list --count '@{upstream}..HEAD' 2>/dev/null || echo 0)
-  behind=$(git rev-list --count 'HEAD..@{upstream}' 2>/dev/null || echo 0)
-  local result=""
-  [[ $ahead -gt 0 ]] && result+="${ICON_AHEAD}${ahead}"
-  [[ $behind -gt 0 ]] && result+="${ICON_BEHIND}${behind}"
-  echo "$result"
-}
-
-get_git_staged_count() {
-  git diff --cached --numstat 2>/dev/null | wc -l | tr -d ' '
-}
-
-get_git_modified_count() {
-  git diff --numstat 2>/dev/null | wc -l | tr -d ' '
-}
-
-get_git_untracked_count() {
-  git ls-files --others --exclude-standard 2>/dev/null | wc -l | tr -d ' '
-}
-
-get_git_stash_count() {
-  git stash list 2>/dev/null | wc -l | tr -d ' '
-}
-
-get_git_short_hash() {
-  git rev-parse --short HEAD 2>/dev/null
-}
-
-get_git_is_dirty() {
-  [[ -n $(git status --porcelain 2>/dev/null) ]]
-}
-
-get_git_add_remove() {
-  local stats
-  stats=$(git diff --numstat 2>/dev/null; git diff --cached --numstat 2>/dev/null)
-  if [[ -z "$stats" ]]; then
-    echo ""
-    return
-  fi
-  local added=0 removed=0
-  while IFS=$'\t' read -r add rem _; do
-    [[ "$add" =~ ^[0-9]+$ ]] && added=$((added + add))
-    [[ "$rem" =~ ^[0-9]+$ ]] && removed=$((removed + rem))
-  done <<< "$stats"
-  local result=""
-  [[ $added -gt 0 ]] && result+="${green}+${added}"
-  [[ $removed -gt 0 ]] && result+=" ${red}-${removed}"
-  echo "$result"
-}
-
-# Collect all git info with caching
+# Prints key:value lines (branch, ahead_behind, staged, modified, untracked,
+# stash, hash, add_remove, dirty), or nothing outside a git repository
 collect_git_info() {
-  if ! is_git_repo; then
-    echo ""
-    return
-  fi
+  local info repo_root git_dir
+  info=$(git rev-parse --show-toplevel --git-common-dir 2>/dev/null) || return
+  repo_root="${info%%$'\n'*}"
+  git_dir="${info#*$'\n'}"
+  [[ "$git_dir" != /* ]] && git_dir="$PWD/$git_dir"
 
-  local repo_root cache_file
-  repo_root=$(get_git_root)
-  cache_file=$(get_cache_file "$repo_root")
-
-  # Check cache
+  # Cache key: repo path and option set, as a file name (no md5 subprocess)
+  local key="${repo_root}|${GIT_OPTIONS}"
+  local cache_file="$CACHE_DIR/git-${key//[^a-zA-Z0-9._-]/_}"
   if is_cache_valid "$cache_file"; then
     cat "$cache_file"
     return
   fi
 
-  # Collect fresh data
-  local git_data=""
-  git_data+="branch:$(get_git_branch)"$'\n'
-  git_data+="ahead_behind:$(get_git_ahead_behind)"$'\n'
-  git_data+="staged:$(get_git_staged_count)"$'\n'
-  git_data+="modified:$(get_git_modified_count)"$'\n'
-  git_data+="untracked:$(get_git_untracked_count)"$'\n'
-  git_data+="stash:$(get_git_stash_count)"$'\n'
-  git_data+="hash:$(get_git_short_hash)"$'\n'
-  git_data+="add_remove:$(get_git_add_remove)"$'\n'
-  if get_git_is_dirty; then
-    git_data+="dirty:1"$'\n'
-  else
-    git_data+="dirty:0"$'\n'
+  local opts=",$GIT_OPTIONS," untracked_mode="-uno"
+  [[ "$opts" == *",dirty,"* ]] && untracked_mode="-unormal"
+  [[ "$opts" == *",untracked,"* ]] && untracked_mode="-uall"
+
+  local branch="" oid="" ahead=0 behind=0 has_upstream=0
+  local staged=0 modified=0 untracked=0 dirty=0 line xy
+  while IFS= read -r line; do
+    case "$line" in
+      "# branch.head "*)
+        branch="${line#\# branch.head }"
+        [[ "$branch" == "(detached)" ]] && branch=""   # as `git branch --show-current`
+        ;;
+      "# branch.oid "*) oid="${line#\# branch.oid }" ;;
+      "# branch.ab "*)
+        has_upstream=1
+        line="${line#\# branch.ab +}"
+        ahead="${line%% *}"
+        behind="${line##*-}"
+        ;;
+      "1 "*|"2 "*)
+        dirty=1
+        xy="${line:2:2}"
+        [[ "${xy:0:1}" != "." ]] && staged=$((staged + 1))
+        [[ "${xy:1:1}" != "." ]] && modified=$((modified + 1))
+        ;;
+      "u "*) dirty=1; staged=$((staged + 1)); modified=$((modified + 1)) ;;
+      "? "*) dirty=1; untracked=$((untracked + 1)) ;;
+    esac
+  done <<< "$(git status --porcelain=v2 --branch "$untracked_mode" 2>/dev/null)"
+
+  local ahead_behind=""
+  if [[ $has_upstream -eq 1 ]]; then
+    [[ $ahead -gt 0 ]] && ahead_behind+="${ICON_AHEAD}${ahead}"
+    [[ $behind -gt 0 ]] && ahead_behind+="${ICON_BEHIND}${behind}"
   fi
 
-  # Write cache
+  # Stash count: one reflog line per stash entry
+  local stash=0
+  if [[ -f "$git_dir/logs/refs/stash" ]]; then
+    while IFS= read -r line; do stash=$((stash + 1)); done < "$git_dir/logs/refs/stash"
+  fi
+
+  local hash=""
+  [[ "$opts" == *",hash,"* ]] && hash=$(git rev-parse --short HEAD 2>/dev/null)
+
+  local add_remove=""
+  if [[ "$opts" == *",add_remove,"* ]]; then
+    local added=0 removed=0 add rem
+    while IFS=$'\t' read -r add rem _; do
+      [[ "$add" =~ ^[0-9]+$ ]] && added=$((added + add))
+      [[ "$rem" =~ ^[0-9]+$ ]] && removed=$((removed + rem))
+    done <<< "$(git diff --numstat 2>/dev/null; git diff --cached --numstat 2>/dev/null)"
+    [[ $added -gt 0 ]] && add_remove+="${green}+${added}"
+    [[ $removed -gt 0 ]] && add_remove+=" ${red}-${removed}"
+  fi
+
+  local git_data
+  git_data="branch:${branch}
+ahead_behind:${ahead_behind}
+staged:${staged}
+modified:${modified}
+untracked:${untracked}
+stash:${stash}
+hash:${hash}
+add_remove:${add_remove}
+dirty:${dirty}"
   echo "$git_data" > "$cache_file"
   echo "$git_data"
-}
-
-get_cached_git_value() {
-  local key="$1"
-  local git_data="$2"
-  echo "$git_data" | grep "^${key}:" | cut -d: -f2-
 }
 
 format_git_info() {
@@ -624,66 +642,70 @@ format_git_info() {
     return
   fi
 
-  if ! is_git_repo; then
-    echo ""
-    return
-  fi
-
   local git_data
   git_data=$(collect_git_info)
+  [[ -z "$git_data" ]] && { echo ""; return; }
+
+  # Parse key:value lines into g_<key> variables (no grep/cut per option)
+  local g_branch="" g_ahead_behind="" g_staged=0 g_modified=0 g_untracked=0
+  local g_stash=0 g_hash="" g_add_remove="" g_dirty=0 k v
+  while IFS=: read -r k v; do
+    case "$k" in
+      branch) g_branch="$v" ;; ahead_behind) g_ahead_behind="$v" ;;
+      staged) g_staged="$v" ;; modified) g_modified="$v" ;; untracked) g_untracked="$v" ;;
+      stash) g_stash="$v" ;; hash) g_hash="$v" ;; add_remove) g_add_remove="$v" ;; dirty) g_dirty="$v" ;;
+    esac
+  done <<< "$git_data"
 
   local result=""
   local sep=" "
 
   IFS=',' read -ra options <<< "$GIT_OPTIONS"
   for opt in "${options[@]}"; do
-    local value
-    value=$(get_cached_git_value "$opt" "$git_data")
-
     case "$opt" in
       branch)
-        if [[ -n "$value" ]]; then
-          result+="${bold}${ICON_BRANCH}${value}${reset}"
+        if [[ -n "$g_branch" ]]; then
+          result+="${bold}${ICON_BRANCH}${g_branch}${reset}"
         fi
         ;;
       ahead_behind)
-        if [[ -n "$value" ]]; then
-          result+="${sep}${yellow}${value}${reset}"
+        if [[ -n "$g_ahead_behind" ]]; then
+          result+="${sep}${yellow}${g_ahead_behind}${reset}"
         fi
         ;;
       staged)
-        if [[ "$value" -gt 0 ]]; then
-          result+="${sep}${bold}${cyan}${ICON_STAGED}${value}${reset}"
+        if [[ "$g_staged" -gt 0 ]]; then
+          result+="${sep}${bold}${cyan}${ICON_STAGED}${g_staged}${reset}"
         fi
         ;;
       modified)
-        if [[ "$value" -gt 0 ]]; then
-          result+="${sep}${bold}${white}${ICON_MODIFIED}${value}${reset}"
+        if [[ "$g_modified" -gt 0 ]]; then
+          result+="${sep}${bold}${white}${ICON_MODIFIED}${g_modified}${reset}"
         fi
         ;;
       untracked)
-        if [[ "$value" -gt 0 ]]; then
-          result+="${sep}${gray}${ICON_UNTRACKED}${value}${reset}"
+        if [[ "$g_untracked" -gt 0 ]]; then
+          result+="${sep}${gray}${ICON_UNTRACKED}${g_untracked}${reset}"
         fi
         ;;
       stash)
-        if [[ "$value" -gt 0 ]]; then
-          result+="${sep}${magenta}${ICON_STASH}${value}${reset}"
+        if [[ "$g_stash" -gt 0 ]]; then
+          result+="${sep}${magenta}${ICON_STASH}${g_stash}${reset}"
         fi
         ;;
       dirty)
-        if [[ "$value" == "1" ]]; then
+        if [[ "$g_dirty" == "1" ]]; then
           result+="${sep}${red}${ICON_DIRTY}${reset}"
         fi
         ;;
       hash)
-        if [[ -n "$value" ]]; then
-          result+="${sep}${gray}#${value}${reset}"
+        if [[ -n "$g_hash" ]]; then
+          result+="${sep}${gray}#${g_hash}${reset}"
         fi
         ;;
       add_remove)
-        if [[ -n "$value" ]]; then
-          result+="${bold}${white}(${value}${bold}${white})${reset}"
+        if [[ -n "$g_add_remove" ]]; then
+          result+="${bold}${white}(${g_add_remove}${bold}${white})${reset}"
         fi
         ;;
     esac
@@ -723,12 +745,15 @@ get_battery_icon() {
   fi
 }
 
+# One decimal, truncated (as bc's scale=1 did), in shell arithmetic
 format_tokens() {
-  local tokens="$1"
+  local tokens="$1" tenths
   if [[ $tokens -ge 1000000 ]]; then
-    printf "%.1fM" "$(echo "scale=1; $tokens/1000000" | bc)"
+    tenths=$((tokens / 100000))
+    printf "%d.%dM" $((tenths / 10)) $((tenths % 10))
   elif [[ $tokens -ge 1000 ]]; then
-    printf "%.1fk" "$(echo "scale=1; $tokens/1000" | bc)"
+    tenths=$((tokens / 100))
+    printf "%d.%dk" $((tenths / 10)) $((tenths % 10))
   else
     echo "$tokens"
   fi
@@ -741,10 +766,10 @@ format_context_usage() {
   fi
 
   local pct_remaining pct_used context_size current_tokens tokens_until_autocompact autocompact_window
-  context_size=$(get_context_window_size)
+  context_size=$J_CONTEXT_SIZE
 
   # Use official formula: input_tokens + cache_creation_input_tokens + cache_read_input_tokens
-  current_tokens=$(get_current_usage_tokens)
+  current_tokens=$J_CURRENT_TOKENS
   local tokens_remaining=$((context_size - current_tokens))
 
   # This section reports against the model's full context window
@@ -796,12 +821,12 @@ format_context_usage() {
       tokens_remaining)
         local remaining_fmt
         remaining_fmt=$(format_tokens "$tokens_remaining")
-        result+="${sep}${reset}${blue}${remaining_fmt}${reset}$(verbose_label "left")"
+        result+="${sep}${reset}${blue}${remaining_fmt}${reset}${VL:+ left}"
         ;;
       tokens_used)
         local used_fmt
         used_fmt=$(format_tokens "$current_tokens")
-        result+="${sep}${reset}${blue}${used_fmt}${reset}$(verbose_label "used")"
+        result+="${sep}${reset}${blue}${used_fmt}${reset}${VL:+ used}"
         ;;
       context_size)
         local size_fmt
@@ -811,7 +836,7 @@ format_context_usage() {
       tokens_until_autocompact)
         local autocompact_fmt
         autocompact_fmt=$(format_tokens "$tokens_until_autocompact")
-        result+="${sep}${reset}${blue}${autocompact_fmt}${reset}$(verbose_label "until compact")"
+        result+="${sep}${reset}${blue}${autocompact_fmt}${reset}${VL:+ until compact}"
         ;;
     esac
   done
@@ -829,8 +854,8 @@ format_context_remaining() {
   fi
 
   local context_size current_tokens tokens_remaining pct_remaining effective_size tokens_remaining_label
-  context_size=$(get_context_window_size)
-  current_tokens=$(get_current_usage_tokens)
+  context_size=$J_CONTEXT_SIZE
+  current_tokens=$J_CURRENT_TOKENS
   tokens_remaining=$((context_size - current_tokens))
   pct_remaining=$((100 - $(pct_of "$current_tokens" "$context_size")))
   effective_size=$context_size
@@ -874,7 +899,7 @@ format_context_remaining() {
       tokens_remaining)
         local remaining_fmt
         remaining_fmt=$(format_tokens "$tokens_remaining")
-        result+="${sep}${reset}${blue}${remaining_fmt}${reset}$(verbose_label "$tokens_remaining_label")"
+        result+="${sep}${reset}${blue}${remaining_fmt}${reset}${VL:+ $tokens_remaining_label}"
         ;;
       tokens_fraction)
         local used_fmt total_fmt
@@ -898,7 +923,7 @@ format_effort() {
   fi
 
   local level
-  level=$(get_effort_level)
+  level=$J_EFFORT
   [[ -z "$level" ]] && { echo ""; return; }
 
   # Color by level: higher effort = warmer color (more tokens, slower)
@@ -911,7 +936,7 @@ format_effort() {
     max)    color="$red_bright" ;;
   esac
 
-  echo "${color}${ICON_EFFORT}${level}${reset}$(verbose_label "effort")"
+  echo "${color}${ICON_EFFORT}${level}${reset}${VL:+ effort}"
 }
 
 # =============================================================================
@@ -939,10 +964,10 @@ format_cost() {
   fi
 
   local total_usd duration lines_added lines_removed
-  total_usd=$(get_cost)
-  duration=$(get_duration)
-  lines_added=$(get_lines_added)
-  lines_removed=$(get_lines_removed)
+  total_usd=$J_COST
+  duration=$J_DURATION
+  lines_added=$J_LINES_ADDED
+  lines_removed=$J_LINES_REMOVED
 
   local result=""
   local sep=" "
@@ -1137,7 +1162,7 @@ calculate_session_usage() {
   if [[ "$SHOW_DEBUG_INFO" != "1" && -f "$SESSION_STATS_CACHE_FILE" ]]; then
     local cache_time now file_age
     cache_time=$(stat -f %m "$SESSION_STATS_CACHE_FILE" 2>/dev/null || stat -c %Y "$SESSION_STATS_CACHE_FILE" 2>/dev/null)
-    now=$(get_current_time)
+    now=$NOW
     file_age=$((now - cache_time))
     if [[ $file_age -lt $SESSION_CACHE_TTL ]]; then
       cat "$SESSION_STATS_CACHE_FILE"
@@ -1146,7 +1171,7 @@ calculate_session_usage() {
   fi
 
   local now
-  now=$(get_current_time)
+  now=$NOW
   debug_session "now_utc: $(date -u -r "$now" "+%Y-%m-%dT%H:%M:%S" 2>/dev/null || date -u -d "@$now" "+%Y-%m-%dT%H:%M:%S" 2>/dev/null)"
 
   # Find the most recently modified .jsonl file
@@ -1275,10 +1300,12 @@ format_countdown() {
 # Read a rate-limit window ("five_hour" or "seven_day") from the JSON input.
 # Prints "<pct> <reset_secs>" (pct rounded), or nothing when the window is absent or expired.
 get_rate_limit_window() {
-  local window="$1" now="$2"
-  echo "$input" | jq -r --arg w "$window" \
-    '.rate_limits[$w] // empty | "\(.used_percentage // "") \(.resets_at // "")"' | \
-    awk -v now="$now" 'NF == 2 && $2 > now { printf "%d %d\n", $1 + 0.5, $2 - now }'
+  local window="$1" now="$2" pct resets
+  case "$window" in
+    five_hour) pct="$J_RL5_PCT"; resets="$J_RL5_RESETS" ;;
+    seven_day) pct="$J_RL7_PCT"; resets="$J_RL7_RESETS" ;;
+  esac
+  [[ -n "$pct" && -n "$resets" && $resets -gt $now ]] && echo "$pct $((resets - now))"
 }
 
 # Render "<icon><countdown> [<pie>]<pct>%" for the options requested
@@ -1291,7 +1318,7 @@ format_rate_limit() {
   fi
 
   if [[ ",$options," == *",timer,"* && -n "$reset_secs" ]]; then
-    result+="${timer_color}${timer_icon}$(format_countdown "$reset_secs")${reset}$(verbose_label "until reset") "
+    result+="${timer_color}${timer_icon}$(format_countdown "$reset_secs")${reset}${VL:+ until reset} "
   fi
 
   if [[ ",$options," == *",pct,"* && -n "$pct" ]]; then
@@ -1300,7 +1327,7 @@ format_rate_limit() {
     [[ "$USAGE_COLOR_MODE" == "pace" || "$USAGE_COLOR_MODE" == "amount" ]] && \
       color=$(usage_color "$pct" "$reset_secs" "$window_secs")
     [[ ",$options," == *",pie,"* ]] && pie=$(usage_pie_icon "$pct")
-    result+="${color}${pie}${pct}%${reset}$(verbose_label "used")"
+    result+="${color}${pie}${pct}%${reset}${VL:+ used}"
   fi
 
   # Trim a trailing space; drop the section if only the prefix is left
@@ -1316,7 +1343,7 @@ format_session_usage() {
   fi
 
   local reset_secs pct session_debug_line now
-  now=$(get_current_time)
+  now=$NOW
 
   # Prefer the exact usage and reset time Claude Code provides (Pro/Max/Ultra,
   # after the first API response). If rate_limits is sent without a five_hour
@@ -1328,7 +1355,7 @@ format_session_usage() {
   if [[ -n "$window" ]]; then
     read -r pct reset_secs <<< "$window"
     session_debug_line="source: rate_limits.five_hour | used: ${pct}% | reset_in: ${reset_secs}s"
-  elif [[ "$(echo "$input" | jq -r 'has("rate_limits") and .rate_limits != null')" == "true" ]]; then
+  elif [[ "$J_HAS_RATE_LIMITS" == "true" ]]; then
     session_debug_line="source: none | rate_limits has no five_hour window, so nothing is shown"
   elif [[ ",$SESSION_OPTIONS," == *",timer,"* ]]; then
     local session_data
@@ -1353,7 +1380,7 @@ format_weekly_usage() {
 
   # No fallback: the 7-day window only comes from Claude Code's rate_limits
   local window pct reset_secs
-  window=$(get_rate_limit_window seven_day "$(get_current_time)")
+  window=$(get_rate_limit_window seven_day "$NOW")
   [[ -z "$window" ]] && { echo ""; return; }
   read -r pct reset_secs <<< "$window"
 
@@ -1370,25 +1397,15 @@ format_prompt_cache() {
     return
   fi
 
-  # One jq call: observed expires_at hit_ratio recache_tokens_if_cold last_miss_causes
-  local fields
-  fields=$(echo "$input" | jq -r '.prompt_cache // empty |
-    [ (.caching_observed // false),
-      (.expires_at // "null"),
-      (if .hit_ratio == null then "null" else (.hit_ratio * 100 + 0.5 | floor) end),
-      (.recache_tokens_if_cold // "null"),
-      ((.last_miss_cause.causes // []) | if length == 0 then "null" else join(",") end)
-    ] | map(tostring) | join(" ")')
-  [[ -z "$fields" ]] && { echo ""; return; }
-
-  local observed expires_at hit recache causes
-  read -r observed expires_at hit recache causes <<< "$fields"
+  # Fields come from parse_input
+  [[ "$J_PC_PRESENT" != "true" ]] && { echo ""; return; }
+  local observed="$J_PC_OBSERVED" expires_at="$J_PC_EXPIRES" hit="$J_PC_HIT" recache="$J_PC_RECACHE" causes="$J_PC_CAUSES"
   [[ "$observed" != "true" ]] && { echo ""; return; }
 
   # Warm only while expires_at is in the future: Claude Code's "warm" flag isn't
   # refreshed while the session is idle, so an expired prefix is treated as cold
   local now remaining=0 cold=1
-  now=$(get_current_time)
+  now=$NOW
   if [[ "$expires_at" != "null" ]]; then
     remaining=$((expires_at - now))
     [[ $remaining -gt 0 ]] && cold=0
@@ -1408,16 +1425,16 @@ format_prompt_cache() {
     if [[ $cold -eq 1 ]]; then
       parts+=("cold")
     elif [[ $remaining -lt 60 ]]; then
-      parts+=("<1m$(verbose_label "until cold")")
+      parts+=("<1m${VL:+ until cold}")
     else
-      parts+=("$((remaining / 60))m$(verbose_label "until cold")")
+      parts+=("$((remaining / 60))m${VL:+ until cold}")
     fi
   fi
   if [[ ",$CACHE_OPTIONS," == *",hit,"* && "$hit" != "null" ]]; then
-    parts+=("${hit}%$(verbose_label "hit")")
+    parts+=("${hit}%${VL:+ hit}")
   fi
   if [[ ",$CACHE_OPTIONS," == *",recache,"* && $cold -eq 1 && "$recache" != "null" && "$recache" -gt 0 ]]; then
-    parts+=("$(format_tokens "$recache")$(verbose_label "to re-cache")")
+    parts+=("$(format_tokens "$recache")${VL:+ to re-cache}")
   fi
   if [[ ",$CACHE_OPTIONS," == *",miss,"* && "$causes" != "null" ]]; then
     parts+=("${causes//,/+}")
@@ -1432,18 +1449,20 @@ format_prompt_cache() {
 # Session state (~/.claude/sessions/<pid>.json), for what Claude Code doesn't
 # pass to status line scripts: Remote Control and the session's process
 # =============================================================================
-# Path of this session's state file, found by session_id (empty if none)
-find_session_state_file() {
+# This session's state file, found by session_id, in one jq call:
+# prints path, pid and bridgeSessionId separated by \x1f (empty if none)
+find_session_state() {
   local session_id="$1"
   [[ -z "$session_id" || ! -d "$SESSIONS_DIR" ]] && return
-  jq -r --arg s "$session_id" 'select(.sessionId == $s) | input_filename' \
+  jq -r --arg s "$session_id" \
+    'select(.sessionId == $s) | [input_filename, (.pid // "" | tostring), (.bridgeSessionId // "")] | join("\u001f")' \
     "$SESSIONS_DIR"/*.json 2>/dev/null | head -1
 }
 
-SESSION_ID=$(echo "$input" | jq -r '.session_id // empty')
-SESSION_STATE_FILE=""
+SESSION_ID="$J_SESSION_ID"
+SESSION_STATE_FILE="" SESSION_PID="" SESSION_BRIDGE=""
 if [[ "$REMOTE_ENABLED" != "0" || "$CHROME_ENABLED" != "0" ]]; then
-  SESSION_STATE_FILE=$(find_session_state_file "$SESSION_ID")
+  IFS=$'\x1f' read -r SESSION_STATE_FILE SESSION_PID SESSION_BRIDGE <<< "$(find_session_state "$SESSION_ID")"
 fi
 
 # Remote Control: Claude Code sets bridgeSessionId while connected and resets it
@@ -1454,11 +1473,9 @@ format_remote_control() {
     return
   fi
 
-  local bridge
-  bridge=$(jq -r '.bridgeSessionId // empty' "$SESSION_STATE_FILE" 2>/dev/null)
-  [[ -z "$bridge" ]] && { echo ""; return; }
+  [[ -z "$SESSION_BRIDGE" ]] && { echo ""; return; }
 
-  echo "${magenta}${ICON_REMOTE}RC${reset}$(verbose_label "remote")"
+  echo "${magenta}${ICON_REMOTE}RC${reset}${VL:+ remote}"
 }
 
 # Claude in Chrome: on when the session was started with --chrome, or when
@@ -1490,8 +1507,7 @@ format_chrome() {
     return
   fi
 
-  local pid args on=0 reason
-  pid=$(jq -r '.pid // empty' "$SESSION_STATE_FILE" 2>/dev/null)
+  local pid="$SESSION_PID" args on=0 reason
   [[ -z "$pid" ]] && { echo ""; return; }
   args=" $(ps -o command= -p "$pid" 2>/dev/null) "
 
@@ -1505,8 +1521,9 @@ format_chrome() {
     reason="off by default"
   fi
 
+  # Checking for the extension's host process costs ~25 ms, so only when Chrome is on
   local connected=0
-  pgrep -f 'chrome-native-host' >/dev/null 2>&1 && connected=1
+  [[ $on -eq 1 ]] && pgrep -f 'chrome-native-host' >/dev/null 2>&1 && connected=1
   CHROME_DEBUG="$([[ $on -eq 1 ]] && echo on || echo off) ($reason) | extension $([[ $connected -eq 1 ]] && echo connected || echo "not connected")"
   echo "$CHROME_DEBUG" > "$CACHE_DIR/chrome-debug-${SESSION_ID}" 2>/dev/null
 
@@ -1517,7 +1534,7 @@ format_chrome() {
   if [[ "$ICON_CHROME" == "chrome" ]]; then
     label="chrome$([[ "$VERBOSE" == "1" ]] && echo "$status")"
   else
-    label="${ICON_CHROME}$(verbose_label "chrome${status}")"
+    label="${ICON_CHROME}${VL:+ chrome${status}}"
   fi
   echo "${color}${label}${reset}"
 }
@@ -1560,7 +1577,7 @@ if [[ "$AUTOCOMPACT_NOT_FOUND" == "1" ]]; then
 fi
 
 # Always run calculations directly (time_calc with eval has issues on macOS)
-MODEL=$(get_model_name)
+MODEL=$J_MODEL_NAME
 EFFORT_INFO=$(format_effort)
 CURRENT_DIR=$(get_curr_dir)
 GIT_INFO=$(format_git_info)
@@ -1588,8 +1605,9 @@ trim() {
 section_names=()
 section_texts=()
 add_section() {
-  local name="$1" text
-  text=$(trim "$2")
+  local name="$1" text="$2"
+  text="${text#"${text%%[![:space:]]*}"}"   # trim leading whitespace
+  text="${text%"${text##*[![:space:]]}"}"   # trim trailing whitespace
   [[ -z "$text" ]] && return
   section_names+=("$name")
   section_texts+=("$text")
@@ -1603,7 +1621,9 @@ MODEL_EFFORT_TEXT="$MODEL_TEXT"
 [[ -n "$EFFORT_INFO" ]] && MODEL_EFFORT_TEXT="${MODEL_TEXT} ${EFFORT_INFO}"
 
 add_section dir "$DIR_TEXT"
-[[ -n "$(trim "$GIT_INFO")" ]] && add_section git "${violet}$(trim "$GIT_INFO")${reset}"
+GIT_INFO_TRIMMED="${GIT_INFO#"${GIT_INFO%%[![:space:]]*}"}"
+GIT_INFO_TRIMMED="${GIT_INFO_TRIMMED%"${GIT_INFO_TRIMMED##*[![:space:]]}"}"
+[[ -n "$GIT_INFO_TRIMMED" ]] && add_section git "${violet}${GIT_INFO_TRIMMED}${reset}"
 add_section model "$MODEL_EFFORT_TEXT"
 add_section remote "$REMOTE_INFO"
 add_section chrome "$CHROME_INFO"
