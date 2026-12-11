@@ -18,6 +18,14 @@ A custom statusline script for Claude Code's `statusLine` setting. It renders a 
 - Use **Conventional Commits** (`feat(scope): ...`, `fix: ...`, `docs: ...`). They drive the semver bump and CHANGELOG via release-please, so pick the type deliberately: `feat` → minor, `fix` → patch, `!`/`BREAKING CHANGE:` → major (e.g. renaming or removing a `CLAUDE_STATUSLINE_*` option).
 - Don't hand-edit `version.txt`, `STATUSLINE_VERSION` (marked `x-release-please-version`), `.release-please-manifest.json` or `CHANGELOG.md` — release-please owns them.
 
+## Branches, PRs and Releases
+
+- `main` is protected by a GitHub ruleset: changes land only through a pull request, force-pushes and deletion are blocked, and nobody bypasses it. Never push to `main` directly, and never try to work around the ruleset (don't edit or disable it, or the repo settings, to get a change in).
+- Work on a branch named after the change type, e.g. `feat/session-usage-pct`, `fix/autocompact-window`, then open a PR to `main`.
+- PRs merge with **rebase merge** only, so each Conventional Commit on the branch lands on `main` as-is and gets its own changelog entry. Keep every commit on a branch a valid Conventional Commit; squash fixup commits before opening the PR.
+- release-please keeps a release PR open (title like `chore(main): release 1.2.0`). Merging it publishes the GitHub release, which is public and permanent: never merge, approve or edit the release PR unless the user explicitly asks for that specific release.
+- Don't create or push `v*` tags by hand; release-please tags releases. (`v1.0.0` is the one manual baseline tag.)
+
 ## Running
 
 ```bash
