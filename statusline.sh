@@ -62,12 +62,15 @@ exec 0</dev/null
 #   Green while warm, yellow in the last 5 minutes, red when cold. Hidden when caching
 #   isn't observed or before the first response.
 #   Default: "timer,hit,recache"
+# CLAUDE_STATUSLINE_REMOTE: 1 to show an indicator while Remote Control is connected, 0 to hide
+#   Read from this session's state file in ~/.claude/sessions/ (bridgeSessionId), since
+#   Claude Code doesn't pass it to status line scripts. Default: 1
 # CLAUDE_STATUSLINE_FIT: 1 to drop lower-priority sections when the line is wider than the
 #   terminal (COLUMNS, passed by Claude Code), 0 to never drop. Default: 1
 # CLAUDE_STATUSLINE_DROP_ORDER: comma-separated order in which sections are dropped to fit
-#   Names: daily,cost,cache,context_usage,weekly,effort,dir_short,git,session,dir
+#   Names: daily,cost,cache,context_usage,weekly,effort,dir_short,git,remote,session,dir
 #   (dir_short shortens the directory to its last folder; model and context_remaining are never dropped)
-#   Default: "daily,cost,cache,context_usage,weekly,effort,dir_short,git,session,dir"
+#   Default: "daily,cost,cache,context_usage,weekly,effort,dir_short,git,remote,session,dir"
 # CLAUDE_STATUSLINE_WIDTH_RESERVE: columns to leave free (default: 4, the spacing Claude Code adds;
 #   add twice your statusLine padding if you set one)
 # CLAUDE_STATUSLINE_USAGE_COLOR: how to color rate-limit usage percentages
@@ -117,8 +120,10 @@ WEEKLY_OPTIONS=${CLAUDE_STATUSLINE_WEEKLY:-0}
 USAGE_COLOR_MODE=${CLAUDE_STATUSLINE_USAGE_COLOR:-none}
 CACHE_OPTIONS=${CLAUDE_STATUSLINE_CACHE:-"timer,hit,recache"}
 CACHE_WARNING_SECS=300
+REMOTE_ENABLED=${CLAUDE_STATUSLINE_REMOTE:-1}
+SESSIONS_DIR="${HOME}/.claude/sessions"
 FIT_ENABLED=${CLAUDE_STATUSLINE_FIT:-1}
-DROP_ORDER=${CLAUDE_STATUSLINE_DROP_ORDER:-"daily,cost,cache,context_usage,weekly,effort,dir_short,git,session,dir"}
+DROP_ORDER=${CLAUDE_STATUSLINE_DROP_ORDER:-"daily,cost,cache,context_usage,weekly,effort,dir_short,git,remote,session,dir"}
 WIDTH_RESERVE=${CLAUDE_STATUSLINE_WIDTH_RESERVE:-4}
 EFFORT_OPTIONS=${CLAUDE_STATUSLINE_EFFORT:-1}
 GIT_CACHE_TTL=${CLAUDE_STATUSLINE_GIT_CACHE_TTL:-5}
@@ -213,6 +218,7 @@ if [[ "$ICONS_ENABLED" == "1" ]]; then
   # Pie slices for rate-limit usage: empty, then 1/8 .. 8/8
   ICON_CALENDAR="󰃭 "
   ICON_CACHE_WARM="󰈸 "
+  ICON_REMOTE="󰑔 "
   ICON_CACHE_COLD="󰜗 "
   ICON_PIE=("󰝦" "󰪞" "󰪟" "󰪠" "󰪡" "󰪢" "󰪣" "󰪤" "󰪥")
   # Battery icons (Nerd Font)
@@ -245,6 +251,7 @@ else
   ICON_EFFORT=""
   ICON_CALENDAR=""
   ICON_CACHE_WARM="cache "
+  ICON_REMOTE=""
   ICON_CACHE_COLD="cache "
   ICON_PIE=()
   ICON_BATTERY_EMPTY="[    ]"
@@ -1414,6 +1421,29 @@ format_prompt_cache() {
 }
 
 # =============================================================================
+# Remote Control (from this session's state file, ~/.claude/sessions/<pid>.json)
+# =============================================================================
+# Claude Code sets bridgeSessionId while Remote Control is connected and resets it
+# to null on disconnect (the key is absent if it was never used this session).
+REMOTE_DEBUG=""
+format_remote_control() {
+  if [[ "$REMOTE_ENABLED" == "0" ]]; then
+    echo ""
+    return
+  fi
+
+  local session_id bridge
+  session_id=$(echo "$input" | jq -r '.session_id // empty')
+  [[ -z "$session_id" || ! -d "$SESSIONS_DIR" ]] && { echo ""; return; }
+
+  bridge=$(jq -r --arg s "$session_id" \
+    'select(.sessionId == $s) | .bridgeSessionId // empty' "$SESSIONS_DIR"/*.json 2>/dev/null | head -1)
+  [[ -z "$bridge" ]] && { echo ""; return; }
+
+  echo "${magenta}${ICON_REMOTE}RC${reset}$(verbose_label "remote")"
+}
+
+# =============================================================================
 # Main Output
 # =============================================================================
 
@@ -1462,6 +1492,7 @@ DAILY_STATS=$(format_daily_stats)
 SESSION_USAGE=$(format_session_usage)
 WEEKLY_USAGE=$(format_weekly_usage)
 CACHE_INFO=$(format_prompt_cache)
+REMOTE_INFO=$(format_remote_control)
 
 # Helper to trim leading/trailing whitespace
 trim() {
@@ -1494,6 +1525,7 @@ MODEL_EFFORT_TEXT="$MODEL_TEXT"
 add_section dir "$DIR_TEXT"
 [[ -n "$(trim "$GIT_INFO")" ]] && add_section git "${violet}$(trim "$GIT_INFO")${reset}"
 add_section model "$MODEL_EFFORT_TEXT"
+add_section remote "$REMOTE_INFO"
 add_section context_remaining "$CONTEXT_REMAINING"
 add_section context_usage "$CONTEXT_USAGE"
 add_section cost "$COST_INFO"
@@ -1584,6 +1616,7 @@ if [[ -n "$DEBUG_INFO" ]]; then
   fi
   debug_lines+=("Version: ${STATUSLINE_VERSION} | Model ID: ${MODEL_ID:-unknown} | Autocompact buffer: ${AUTOCOMPACT_BUFFER} tokens")
   [[ -n "$FIT_DEBUG" ]] && debug_lines+=("Fit: ${FIT_DEBUG}")
+  debug_lines+=("Remote Control: $([[ -n "$REMOTE_INFO" ]] && echo connected || echo "not connected")")
 
   # Append an entry to the log (status line without ANSI codes, compact input JSON), then trim it
   {
