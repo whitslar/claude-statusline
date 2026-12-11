@@ -13,36 +13,57 @@ A configurable statusline script for [Claude Code](https://claude.ai/code) that 
 
 ## Installation
 
-1. Clone the repo and make the script executable:
+Pick one of two ways to install, then configure Claude Code.
 
-   ```bash
-   git clone https://github.com/whitslar/claude-statusline.git ~/claude-statusline
-   chmod +x ~/claude-statusline/statusline
-   ```
+### Option 1: Download a release (recommended)
 
-2. Configure Claude Code to use it. Open (or create) your settings file at `~/.claude/settings.json` and add:
+Each [release](https://github.com/whitslar/claude-statusline/releases) has the script as a single file, `claude-statusline`, and a `SHA256SUMS` file to verify it. This installs the latest release to `~/.local/bin`:
+
+```bash
+cd "$(mktemp -d)"
+curl -fsSLO https://github.com/whitslar/claude-statusline/releases/latest/download/claude-statusline
+curl -fsSLO https://github.com/whitslar/claude-statusline/releases/latest/download/SHA256SUMS
+grep ' claude-statusline$' SHA256SUMS | shasum -a 256 -c -   # must print "claude-statusline: OK"
+mkdir -p ~/.local/bin && install -m 0755 claude-statusline ~/.local/bin/claude-statusline
+~/.local/bin/claude-statusline --version
+```
+
+On Linux without `shasum`, use `sha256sum -c -` in the check. To install a specific version instead of the latest, replace `latest/download` with `download/<tag>`, e.g. `download/v2.0.0`.
+
+**To update**, run the same commands again. Release notes are in [`CHANGELOG.md`](CHANGELOG.md) and on each release.
+
+### Option 2: Clone the repository
+
+Use this to follow the latest changes on `main` or to contribute:
+
+```bash
+git clone https://github.com/whitslar/claude-statusline.git ~/claude-statusline
+~/claude-statusline/statusline --version
+```
+
+**To update**, run `git -C ~/claude-statusline pull`. To stay on a release, check out its tag instead, e.g. `git -C ~/claude-statusline checkout v2.0.0`.
+
+### Configure Claude Code
+
+1. Open (or create) `~/.claude/settings.json` and add a `statusLine` pointing at where you installed the script:
 
    ```json
    {
      "statusLine": {
        "type": "command",
-       "command": "~/claude-statusline/statusline",
+       "command": "~/.local/bin/claude-statusline",
        "refreshInterval": 30
      }
    }
    ```
 
-   `refreshInterval` (seconds) re-runs the script on a timer as well as on Claude Code's events. Without it the session reset countdown stops updating while the session is idle. Lower it for a more precise countdown, or leave it out to update only on events.
+   If you cloned the repository, use `"command": "~/claude-statusline/statusline"`.
 
-3. Restart Claude Code (Ctrl+C in a Claude Code CLI session). The statusline should appear at the bottom of your terminal.
+   `refreshInterval` (seconds) re-runs the script on a timer as well as on Claude Code's events. Without it, countdowns (rate-limit resets, prompt cache) stop updating while the session is idle. Lower it for more precise countdowns, or leave it out to update only on events.
 
-4. To update, pull the latest changes:
+2. Restart Claude Code (Ctrl+C in a Claude Code CLI session). The statusline should appear at the bottom of your terminal.
 
-   ```bash
-   git -C ~/claude-statusline pull
-   ```
-
-   To stay on a released version instead of the latest commit, check out a tag (e.g. `git -C ~/claude-statusline checkout v1.1.0`), or download `statusline` from the [Releases](https://github.com/whitslar/claude-statusline/releases) page. Check which version you're running with `~/claude-statusline/statusline --version`.
+Options are set by putting `CLAUDE_STATUSLINE_*` variables in front of the command; see [Configuration](#configuration). The examples below use the clone path, `~/claude-statusline/statusline`; use `~/.local/bin/claude-statusline` instead if you installed a release.
 
 ## Disabling Icons
 
