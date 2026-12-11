@@ -15,6 +15,17 @@ A custom statusline script for Claude Code's `statusLine` setting. It renders a 
 - **`.githooks/commit-msg`** — Conventional Commits check; **`.githooks/pre-commit`** runs ShellCheck on staged scripts (enable both with `git config core.hooksPath .githooks`).
 - **`.shellcheckrc`**, **`.github/workflows/lint.yml`** — ShellCheck config and the CI job that runs it on every PR (pinned version, checksum-verified).
 
+## Command line (a stable interface)
+
+With no arguments the script renders the status line (that's how Claude Code runs it). The flags are an interface for people and for tools such as a future companion plugin, so keep their behavior and exit codes stable (a change is a breaking change):
+
+- `--version`, `--help`, `--config-path`
+- `--init-config [--force]`: config template generated from the script's own header comments, so new options must be documented in the header block (`# CLAUDE_STATUSLINE_*: ...`) to appear in it
+- `--check-update [--json]`: JSON keys `current`, `latest`, `tag`, `update_available`, `published_at`, `status`, `cooldown_days`; exit 1 if GitHub can't be reached
+- `--update [vX.Y.Z] [--yes]`, `--rollback [--yes]`: exit 0 done or up to date, 1 failed or declined, 3 git clone (update with git instead); unknown options exit 2
+
+Commands are handled before stdin is read, so they never wait for input. State lives in `~/.claude/claude-statusline/` (`$CLAUDE_CONFIG_DIR/claude-statusline/`): `config`, `autobuffer-sizes.json`, `debug.log`, `update-check`, `backups/`.
+
 ## Commits and Versioning
 
 - Use **Conventional Commits** (`feat(scope): ...`, `fix: ...`, `docs: ...`). They drive the semver bump and CHANGELOG via release-please, so pick the type deliberately: `feat` → minor, `fix` → patch, `!`/`BREAKING CHANGE:` → major (e.g. renaming or removing a `CLAUDE_STATUSLINE_*` option).
