@@ -49,6 +49,20 @@ mkdir -p ~/.local/bin && install -m 0755 claude-statusline ~/.local/bin/claude-s
 
 On Linux without `shasum`, use `sha256sum -c -` in the check. To install a specific version instead of the latest, replace `latest/download` with `download/<tag>`, e.g. `download/v2.0.0`. `claude-statusline --check-update` checks for a newer release right away (`--json` for scripts). **To update**, run the same commands again. Release notes are in [`CHANGELOG.md`](CHANGELOG.md) and on each release.
 
+### Updating
+
+A release install can update itself:
+
+```bash
+claude-statusline --check-update     # is there a newer release? (--json for scripts)
+claude-statusline --update           # back up, download, verify, and install it
+claude-statusline --rollback         # go back to the version before the last update
+```
+
+`--update` installs the newest release that's at least 7 days old (see `CLAUDE_STATUSLINE_UPDATE_COOLDOWN_DAYS`), or a version you name (`--update v2.1.0`). It verifies the download against the release's `SHA256SUMS` and checks the new file reports the expected version before touching anything. It then backs up the current program and the files in `~/.claude/claude-statusline/` to `~/.claude/claude-statusline/backups/` (the last 5 are kept) and swaps in the new version in a single step. It asks first; `--yes` skips the question. `--rollback` restores the most recent backup, after backing up the current version, so running it again swaps back.
+
+Re-running the installer also updates. A git clone is updated with `git pull` instead: `--update` and `--rollback` say so and exit with code 3.
+
 ### Clone the repository
 
 Use this to follow the latest changes on `main` or to contribute:
