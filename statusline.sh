@@ -42,20 +42,22 @@ exec 0</dev/null
 #   0 uses the model's full context window
 #   Default: 1 (enabled)
 # CLAUDE_STATUSLINE_SESSION: 5-hour usage window. Comma-separated list, 1 for the default, or 0 to disable
-#   Options: pct,timer
-#   pct: % of the 5-hour rate limit used, with a pie icon (needs rate_limits: Pro/Max/Ultra)
+#   Options: timer,pct,pie
+#   pct: % of the 5-hour rate limit used, after the timer (needs rate_limits: Pro/Max/Ultra)
+#   pie: put a pie icon that fills with usage before the % (off by default)
 #   timer: time until the window resets. Uses rate_limits.five_hour.resets_at when present.
 #     Hidden when rate_limits is sent without a five_hour window (no 5-hour limit applies);
 #     with no rate_limits at all, estimates from the most recent activity in ~/.claude/projects/*.jsonl
-#   Default: "pct,timer" (1 is the same)
+#   Default: "timer,pct" (1 is the same)
 # CLAUDE_STATUSLINE_WEEKLY: 7-day usage window. Comma-separated list, 1 for both, or 0 to disable
-#   Options: pct,timer (from rate_limits.seven_day; hidden when Claude Code doesn't send it)
+#   Options: timer,pct,pie (from rate_limits.seven_day; hidden when Claude Code doesn't send it)
 #   This is the overall weekly limit; model-specific weekly limits (e.g. Fable's) are only in /usage
 #   Default: 0 (disabled)
 # CLAUDE_STATUSLINE_USAGE_COLOR: how to color rate-limit usage percentages
+#   none: same color as the timer
 #   pace: by projected usage at reset (are you on track to hit the limit?)
 #   amount: by fixed thresholds on the percentage used
-#   Default: pace
+#   Default: none
 # CLAUDE_STATUSLINE_EFFORT: 1 to show the reasoning effort level next to the model, 0 to hide
 #   Reads effort.level from the JSON input; nothing is shown when it's absent
 #   Default: 1 (enabled)
@@ -91,11 +93,11 @@ DAILY_OPTIONS=${CLAUDE_STATUSLINE_DAILY:-0}
 CONTEXT_REMAINING_OPTIONS=${CLAUDE_STATUSLINE_CONTEXT_REMAINING:-"battery_icon,pct_remaining"}
 CONTEXT_REMAINING_USE_AUTOCOMPACT=${CLAUDE_STATUSLINE_CONTEXT_REMAINING_USE_AUTOCOMPACT:-1}
 VERBOSE=${CLAUDE_STATUSLINE_VERBOSE:-1}
-SESSION_OPTIONS=${CLAUDE_STATUSLINE_SESSION:-"pct,timer"}
-[[ "$SESSION_OPTIONS" == "1" ]] && SESSION_OPTIONS="pct,timer"
+SESSION_OPTIONS=${CLAUDE_STATUSLINE_SESSION:-"timer,pct"}
+[[ "$SESSION_OPTIONS" == "1" ]] && SESSION_OPTIONS="timer,pct"
 WEEKLY_OPTIONS=${CLAUDE_STATUSLINE_WEEKLY:-0}
-[[ "$WEEKLY_OPTIONS" == "1" ]] && WEEKLY_OPTIONS="pct,timer"
-USAGE_COLOR_MODE=${CLAUDE_STATUSLINE_USAGE_COLOR:-pace}
+[[ "$WEEKLY_OPTIONS" == "1" ]] && WEEKLY_OPTIONS="timer,pct"
+USAGE_COLOR_MODE=${CLAUDE_STATUSLINE_USAGE_COLOR:-none}
 EFFORT_OPTIONS=${CLAUDE_STATUSLINE_EFFORT:-1}
 GIT_CACHE_TTL=${CLAUDE_STATUSLINE_GIT_CACHE_TTL:-5}
 DAILY_CACHE_TTL=${CLAUDE_STATUSLINE_DAILY_CACHE_TTL:-60}
@@ -1238,7 +1240,7 @@ get_rate_limit_window() {
     awk -v now="$now" 'NF == 2 && $2 > now { printf "%d %d\n", $1 + 0.5, $2 - now }'
 }
 
-# Render "<pie><pct>% <icon><countdown>" for the options requested
+# Render "<icon><countdown> [<pie>]<pct>%" for the options requested
 format_rate_limit() {
   local options="$1" pct="$2" reset_secs="$3" window_secs="$4" timer_icon="$5" timer_color="$6" ascii_prefix="$7"
   local result=""
@@ -1247,14 +1249,17 @@ format_rate_limit() {
     result+="${ascii_prefix} "
   fi
 
-  if [[ ",$options," == *",pct,"* && -n "$pct" ]]; then
-    local color
-    color=$(usage_color "$pct" "$reset_secs" "$window_secs")
-    result+="${color}$(usage_pie_icon "$pct")${pct}%${reset}$(verbose_label "used") "
+  if [[ ",$options," == *",timer,"* && -n "$reset_secs" ]]; then
+    result+="${timer_color}${timer_icon}$(format_countdown "$reset_secs")${reset}$(verbose_label "until reset") "
   fi
 
-  if [[ ",$options," == *",timer,"* && -n "$reset_secs" ]]; then
-    result+="${timer_color}${timer_icon}$(format_countdown "$reset_secs")${reset}$(verbose_label "until reset")"
+  if [[ ",$options," == *",pct,"* && -n "$pct" ]]; then
+    # Same color as the timer unless USAGE_COLOR picks a scheme; pie icon only with the pie option
+    local color="$timer_color" pie=""
+    [[ "$USAGE_COLOR_MODE" == "pace" || "$USAGE_COLOR_MODE" == "amount" ]] && \
+      color=$(usage_color "$pct" "$reset_secs" "$window_secs")
+    [[ ",$options," == *",pie,"* ]] && pie=$(usage_pie_icon "$pct")
+    result+="${color}${pie}${pct}%${reset}$(verbose_label "used")"
   fi
 
   # Trim a trailing space; drop the section if only the prefix is left

@@ -161,7 +161,8 @@ print_test "All options" "CLAUDE_STATUSLINE_DAILY=messages,sessions,tokens,tools
 # ==============================================================================
 print_header "7. SESSION RESET TIMER (CLAUDE_STATUSLINE_SESSION)"
 print_subheader "Enabled/Disabled"
-print_test "Session usage + timer (default)" "CLAUDE_STATUSLINE_SESSION=pct,timer"
+print_test "Session timer + usage (default)" "CLAUDE_STATUSLINE_SESSION=timer,pct"
+print_test "Session with pie icon, pace colors" "CLAUDE_STATUSLINE_SESSION=timer,pct,pie CLAUDE_STATUSLINE_USAGE_COLOR=pace"
 print_test "Session timer only" "CLAUDE_STATUSLINE_SESSION=timer"
 print_test "Session disabled" "CLAUDE_STATUSLINE_SESSION=0"
 print_test "Weekly usage + timer" "CLAUDE_STATUSLINE_WEEKLY=1"
