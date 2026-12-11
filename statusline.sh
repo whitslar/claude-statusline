@@ -16,7 +16,10 @@ exec 0</dev/null
 # =============================================================================
 # Configuration (via environment variables with defaults)
 # =============================================================================
-# CLAUDE_STATUSLINE_DEBUG: 1=show debug info, 0=hide (default: 0)
+# CLAUDE_STATUSLINE_DEBUG: 1=show debug info and write it to the debug log, log=write it to
+#   the debug log only, 0=off (default: 0)
+# CLAUDE_STATUSLINE_DEBUG_LOG: debug log path (default: ~/.claude/statusline-debug.log)
+#   Each run appends an entry; the file is trimmed to its last 2000 lines
 # CLAUDE_STATUSLINE_COLORS: 1=enabled, 0=disabled (default: 1)
 # CLAUDE_STATUSLINE_ICONS: 1=enabled, 0=disabled (default: 1)
 # CLAUDE_STATUSLINE_GIT: comma-separated list or 0 to disable
@@ -66,7 +69,16 @@ exec 0</dev/null
 #   the user to run /context once. Set to 0 to disable buffer adjustment entirely
 # CLAUDE_STATUSLINE_DEBUG_TIME: override current time (unix timestamp) for testing
 
-SHOW_DEBUG_INFO=${CLAUDE_STATUSLINE_DEBUG:-0}
+DEBUG_MODE=${CLAUDE_STATUSLINE_DEBUG:-0}
+DEBUG_LOG_FILE=${CLAUDE_STATUSLINE_DEBUG_LOG:-"${HOME}/.claude/statusline-debug.log"}
+DEBUG_LOG_MAX_LINES=2000
+# SHOW_DEBUG_INFO: collect debug info (screen or log); DEBUG_ON_SCREEN: also print it
+SHOW_DEBUG_INFO=0
+DEBUG_ON_SCREEN=0
+case "$DEBUG_MODE" in
+  1) SHOW_DEBUG_INFO=1; DEBUG_ON_SCREEN=1 ;;
+  log) SHOW_DEBUG_INFO=1 ;;
+esac
 DEBUG_TIME=${CLAUDE_STATUSLINE_DEBUG_TIME:-}
 COLORS_ENABLED=${CLAUDE_STATUSLINE_COLORS:-1}
 ICONS_ENABLED=${CLAUDE_STATUSLINE_ICONS:-1}
@@ -1424,16 +1436,35 @@ for i in "${!sections[@]}"; do
   fi
 done
 
-# Add debug info at the end if present
+# Debug info: on screen (DEBUG=1) and in the debug log (DEBUG=1 or DEBUG=log)
 if [[ -n "$DEBUG_INFO" ]]; then
+  debug_lines=()
   if [[ -f "$SESSION_DEBUG_FILE" ]]; then
     session_debug=$(cat "$SESSION_DEBUG_FILE" 2>/dev/null)
     if [[ -n "$session_debug" ]]; then
-      output+=$'\n'"${reset}Session: ${session_debug}${reset}"
+      debug_lines+=("Session: ${session_debug}")
     fi
   fi
-  output+=$'\n'"${reset}Version: ${STATUSLINE_VERSION} | Model ID: ${MODEL_ID:-unknown} | Autocompact buffer: ${AUTOCOMPACT_BUFFER} tokens${reset}"
-  output+=$'\n'"${reset}Input: ${DEBUG_INFO}${reset}"
+  debug_lines+=("Version: ${STATUSLINE_VERSION} | Model ID: ${MODEL_ID:-unknown} | Autocompact buffer: ${AUTOCOMPACT_BUFFER} tokens")
+
+  # Append an entry to the log (status line without ANSI codes, compact input JSON), then trim it
+  {
+    echo "=== $(date '+%Y-%m-%dT%H:%M:%S%z') ==="
+    printf '%s\n' "${debug_lines[@]}"
+    echo "Output: $(printf '%s' "$output" | sed $'s/\e\\[[0-9;]*m//g')"
+    echo "Input: $(echo "$DEBUG_INFO" | jq -c . 2>/dev/null || echo "$DEBUG_INFO")"
+  } >> "$DEBUG_LOG_FILE" 2>/dev/null
+  if [[ $(wc -l < "$DEBUG_LOG_FILE" 2>/dev/null || echo 0) -gt $DEBUG_LOG_MAX_LINES ]]; then
+    tail -n "$DEBUG_LOG_MAX_LINES" "$DEBUG_LOG_FILE" > "${DEBUG_LOG_FILE}.tmp" 2>/dev/null && \
+      mv "${DEBUG_LOG_FILE}.tmp" "$DEBUG_LOG_FILE"
+  fi
+
+  if [[ "$DEBUG_ON_SCREEN" == "1" ]]; then
+    for line in "${debug_lines[@]}"; do
+      output+=$'\n'"${reset}${line}${reset}"
+    done
+    output+=$'\n'"${reset}Input: ${DEBUG_INFO}${reset}"
+  fi
 fi
 
 printf "%s\\n" "$output"
