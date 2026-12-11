@@ -34,4 +34,4 @@ jobs:
           shellcheck --version
 
       - name: Run ShellCheck
-        run: shellcheck statusline statusline-test.sh .githooks/commit-msg .githooks/pre-commit
+        run: shellcheck statusline statusline-test.sh install.sh .githooks/commit-msg .githooks/pre-commit
