@@ -65,12 +65,17 @@ exec 0</dev/null
 # CLAUDE_STATUSLINE_REMOTE: 1 to show an indicator while Remote Control is connected, 0 to hide
 #   Read from this session's state file in ~/.claude/sessions/ (bridgeSessionId), since
 #   Claude Code doesn't pass it to status line scripts. Default: 1
+# CLAUDE_STATUSLINE_CHROME: 1 to show an indicator while Claude in Chrome is on for this session, 0 to hide
+#   On = session started with --chrome, or claudeInChromeDefaultEnabled in ~/.claude/settings.json
+#   (as it was when the session started) without --no-chrome. Bright while the Chrome
+#   extension is connected (a chrome-native-host process is running), dim when it isn't.
+#   Organization/managed policies that turn Claude in Chrome off aren't detected. Default: 1
 # CLAUDE_STATUSLINE_FIT: 1 to drop lower-priority sections when the line is wider than the
 #   terminal (COLUMNS, passed by Claude Code), 0 to never drop. Default: 1
 # CLAUDE_STATUSLINE_DROP_ORDER: comma-separated order in which sections are dropped to fit
-#   Names: daily,cost,cache,context_usage,weekly,effort,dir_short,git,remote,session,dir
+#   Names: daily,cost,cache,context_usage,weekly,effort,dir_short,git,chrome,remote,session,dir
 #   (dir_short shortens the directory to its last folder; model and context_remaining are never dropped)
-#   Default: "daily,cost,cache,context_usage,weekly,effort,dir_short,git,remote,session,dir"
+#   Default: "daily,cost,cache,context_usage,weekly,effort,dir_short,git,chrome,remote,session,dir"
 # CLAUDE_STATUSLINE_WIDTH_RESERVE: columns to leave free (default: 4, the spacing Claude Code adds;
 #   add twice your statusLine padding if you set one)
 # CLAUDE_STATUSLINE_USAGE_COLOR: how to color rate-limit usage percentages
@@ -121,9 +126,10 @@ USAGE_COLOR_MODE=${CLAUDE_STATUSLINE_USAGE_COLOR:-none}
 CACHE_OPTIONS=${CLAUDE_STATUSLINE_CACHE:-"timer,hit,recache"}
 CACHE_WARNING_SECS=300
 REMOTE_ENABLED=${CLAUDE_STATUSLINE_REMOTE:-1}
+CHROME_ENABLED=${CLAUDE_STATUSLINE_CHROME:-1}
 SESSIONS_DIR="${HOME}/.claude/sessions"
 FIT_ENABLED=${CLAUDE_STATUSLINE_FIT:-1}
-DROP_ORDER=${CLAUDE_STATUSLINE_DROP_ORDER:-"daily,cost,cache,context_usage,weekly,effort,dir_short,git,remote,session,dir"}
+DROP_ORDER=${CLAUDE_STATUSLINE_DROP_ORDER:-"daily,cost,cache,context_usage,weekly,effort,dir_short,git,chrome,remote,session,dir"}
 WIDTH_RESERVE=${CLAUDE_STATUSLINE_WIDTH_RESERVE:-4}
 EFFORT_OPTIONS=${CLAUDE_STATUSLINE_EFFORT:-1}
 GIT_CACHE_TTL=${CLAUDE_STATUSLINE_GIT_CACHE_TTL:-5}
@@ -219,6 +225,7 @@ if [[ "$ICONS_ENABLED" == "1" ]]; then
   ICON_CALENDAR="󰃭 "
   ICON_CACHE_WARM="󰈸 "
   ICON_REMOTE="󰑔 "
+  ICON_CHROME="󰊯"
   ICON_CACHE_COLD="󰜗 "
   ICON_PIE=("󰝦" "󰪞" "󰪟" "󰪠" "󰪡" "󰪢" "󰪣" "󰪤" "󰪥")
   # Battery icons (Nerd Font)
@@ -252,6 +259,7 @@ else
   ICON_CALENDAR=""
   ICON_CACHE_WARM="cache "
   ICON_REMOTE=""
+  ICON_CHROME="chrome"
   ICON_CACHE_COLD="cache "
   ICON_PIE=()
   ICON_BATTERY_EMPTY="[    ]"
@@ -1421,26 +1429,97 @@ format_prompt_cache() {
 }
 
 # =============================================================================
-# Remote Control (from this session's state file, ~/.claude/sessions/<pid>.json)
+# Session state (~/.claude/sessions/<pid>.json), for what Claude Code doesn't
+# pass to status line scripts: Remote Control and the session's process
 # =============================================================================
-# Claude Code sets bridgeSessionId while Remote Control is connected and resets it
+# Path of this session's state file, found by session_id (empty if none)
+find_session_state_file() {
+  local session_id="$1"
+  [[ -z "$session_id" || ! -d "$SESSIONS_DIR" ]] && return
+  jq -r --arg s "$session_id" 'select(.sessionId == $s) | input_filename' \
+    "$SESSIONS_DIR"/*.json 2>/dev/null | head -1
+}
+
+SESSION_ID=$(echo "$input" | jq -r '.session_id // empty')
+SESSION_STATE_FILE=""
+if [[ "$REMOTE_ENABLED" != "0" || "$CHROME_ENABLED" != "0" ]]; then
+  SESSION_STATE_FILE=$(find_session_state_file "$SESSION_ID")
+fi
+
+# Remote Control: Claude Code sets bridgeSessionId while connected and resets it
 # to null on disconnect (the key is absent if it was never used this session).
-REMOTE_DEBUG=""
 format_remote_control() {
-  if [[ "$REMOTE_ENABLED" == "0" ]]; then
+  if [[ "$REMOTE_ENABLED" == "0" || -z "$SESSION_STATE_FILE" ]]; then
     echo ""
     return
   fi
 
-  local session_id bridge
-  session_id=$(echo "$input" | jq -r '.session_id // empty')
-  [[ -z "$session_id" || ! -d "$SESSIONS_DIR" ]] && { echo ""; return; }
-
-  bridge=$(jq -r --arg s "$session_id" \
-    'select(.sessionId == $s) | .bridgeSessionId // empty' "$SESSIONS_DIR"/*.json 2>/dev/null | head -1)
+  local bridge
+  bridge=$(jq -r '.bridgeSessionId // empty' "$SESSION_STATE_FILE" 2>/dev/null)
   [[ -z "$bridge" ]] && { echo ""; return; }
 
   echo "${magenta}${ICON_REMOTE}RC${reset}$(verbose_label "remote")"
+}
+
+# Claude in Chrome: on when the session was started with --chrome, or when
+# claudeInChromeDefaultEnabled was true when it started and --no-chrome wasn't given.
+# The default only applies at session start, so the value seen on the session's
+# first refresh is cached per session and reused.
+CHROME_DEBUG=""
+chrome_default_at_start() {
+  local cache_file="$CACHE_DIR/chrome-default-${SESSION_ID}"
+  if [[ -n "$SESSION_ID" && -f "$cache_file" ]]; then
+    cat "$cache_file"
+    return
+  fi
+  local value=false f
+  for f in "${HOME}/.claude/settings.json" "${HOME}/.claude/settings.local.json"; do
+    [[ -f "$f" ]] || continue
+    case "$(jq -r '.claudeInChromeDefaultEnabled | if . == null then "unset" else tostring end' "$f" 2>/dev/null)" in
+      true) value=true ;;
+      false) value=false ;;
+    esac
+  done
+  [[ -n "$SESSION_ID" ]] && echo "$value" > "$cache_file" 2>/dev/null
+  echo "$value"
+}
+
+format_chrome() {
+  if [[ "$CHROME_ENABLED" == "0" || -z "$SESSION_STATE_FILE" ]]; then
+    echo ""
+    return
+  fi
+
+  local pid args on=0 reason
+  pid=$(jq -r '.pid // empty' "$SESSION_STATE_FILE" 2>/dev/null)
+  [[ -z "$pid" ]] && { echo ""; return; }
+  args=" $(ps -o command= -p "$pid" 2>/dev/null) "
+
+  if [[ "$args" == *" --no-chrome "* ]]; then
+    reason="--no-chrome"
+  elif [[ "$args" == *" --chrome "* ]]; then
+    on=1; reason="--chrome"
+  elif [[ "$(chrome_default_at_start)" == "true" ]]; then
+    on=1; reason="claudeInChromeDefaultEnabled"
+  else
+    reason="off by default"
+  fi
+
+  local connected=0
+  pgrep -f 'chrome-native-host' >/dev/null 2>&1 && connected=1
+  CHROME_DEBUG="$([[ $on -eq 1 ]] && echo on || echo off) ($reason) | extension $([[ $connected -eq 1 ]] && echo connected || echo "not connected")"
+  echo "$CHROME_DEBUG" > "$CACHE_DIR/chrome-debug-${SESSION_ID}" 2>/dev/null
+
+  [[ $on -eq 0 ]] && { echo ""; return; }
+  # With icons: the Chrome glyph, plus a "chrome" label when verbose. Without: the word itself.
+  local label color="$green" status=""
+  [[ $connected -eq 0 ]] && { color="$dim"; status=" (not connected)"; }
+  if [[ "$ICON_CHROME" == "chrome" ]]; then
+    label="chrome$([[ "$VERBOSE" == "1" ]] && echo "$status")"
+  else
+    label="${ICON_CHROME}$(verbose_label "chrome${status}")"
+  fi
+  echo "${color}${label}${reset}"
 }
 
 # =============================================================================
@@ -1493,6 +1572,7 @@ SESSION_USAGE=$(format_session_usage)
 WEEKLY_USAGE=$(format_weekly_usage)
 CACHE_INFO=$(format_prompt_cache)
 REMOTE_INFO=$(format_remote_control)
+CHROME_INFO=$(format_chrome)
 
 # Helper to trim leading/trailing whitespace
 trim() {
@@ -1526,6 +1606,7 @@ add_section dir "$DIR_TEXT"
 [[ -n "$(trim "$GIT_INFO")" ]] && add_section git "${violet}$(trim "$GIT_INFO")${reset}"
 add_section model "$MODEL_EFFORT_TEXT"
 add_section remote "$REMOTE_INFO"
+add_section chrome "$CHROME_INFO"
 add_section context_remaining "$CONTEXT_REMAINING"
 add_section context_usage "$CONTEXT_USAGE"
 add_section cost "$COST_INFO"
@@ -1617,6 +1698,8 @@ if [[ -n "$DEBUG_INFO" ]]; then
   debug_lines+=("Version: ${STATUSLINE_VERSION} | Model ID: ${MODEL_ID:-unknown} | Autocompact buffer: ${AUTOCOMPACT_BUFFER} tokens")
   [[ -n "$FIT_DEBUG" ]] && debug_lines+=("Fit: ${FIT_DEBUG}")
   debug_lines+=("Remote Control: $([[ -n "$REMOTE_INFO" ]] && echo connected || echo "not connected")")
+  [[ "$CHROME_ENABLED" != "0" && -n "$SESSION_STATE_FILE" && -f "$CACHE_DIR/chrome-debug-${SESSION_ID}" ]] && \
+    debug_lines+=("Chrome: $(cat "$CACHE_DIR/chrome-debug-${SESSION_ID}")")
 
   # Append an entry to the log (status line without ANSI codes, compact input JSON), then trim it
   {
