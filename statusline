@@ -14,6 +14,16 @@ STATUSLINE_DIR="$CLAUDE_DIR/claude-statusline"
 # Config file: NAME=value lines using the CLAUDE_STATUSLINE_* names documented below
 CONFIG_FILE="${CLAUDE_STATUSLINE_CONFIG:-$STATUSLINE_DIR/config}"
 
+# State kept between runs (the throwaway caches stay in $TMPDIR)
+AUTOBUFFER_FILE="$STATUSLINE_DIR/autobuffer-sizes.json"
+
+# One-time move from the files' old locations directly in ~/.claude. The
+# autobuffer sizes are copied (older versions may still read the old file);
+# the old debug log is left where it is.
+if [[ ! -f "$AUTOBUFFER_FILE" && -f "$CLAUDE_DIR/autobuffer-sizes.json" ]]; then
+  mkdir -p "$STATUSLINE_DIR" 2>/dev/null && cp "$CLAUDE_DIR/autobuffer-sizes.json" "$AUTOBUFFER_FILE" 2>/dev/null
+fi
+
 # =============================================================================
 # Command line. Claude Code runs the script with no arguments (status line
 # mode); the commands below are for people and tools such as a companion
@@ -123,7 +133,7 @@ exec 0</dev/null
 # CLAUDE_STATUSLINE_DEBUG: 1=show debug info and write it to the debug log, log=write it to
 #   the debug log only, 0=off (default: 0)
 # CLAUDE_STATUSLINE_CONFIG: config file path, environment only (default: ~/.claude/claude-statusline/config)
-# CLAUDE_STATUSLINE_DEBUG_LOG: debug log path (default: ~/.claude/statusline-debug.log)
+# CLAUDE_STATUSLINE_DEBUG_LOG: debug log path (default: ~/.claude/claude-statusline/debug.log)
 #   Each run appends an entry; the file is trimmed to its last 2000 lines
 # CLAUDE_STATUSLINE_COLORS: 1=enabled, 0=disabled (default: 1)
 # CLAUDE_STATUSLINE_ICONS: 1=enabled, 0=disabled (default: 1)
@@ -202,13 +212,13 @@ exec 0</dev/null
 #   Default: 1 (enabled)
 # CLAUDE_STATUSLINE_AUTOCOMPACT_BUFFER: override auto-detected autocompact buffer (tokens)
 #   Default: auto (per-model detection from /context output in ~/.claude/projects/*.jsonl)
-#   Detected values are stored per model ID in ~/.claude/autobuffer-sizes.json
+#   Detected values are stored per model ID in ~/.claude/claude-statusline/autobuffer-sizes.json
 #   If not detected for the current model, the statusline shows an error prompting
 #   the user to run /context once. Set to 0 to disable buffer adjustment entirely
 # CLAUDE_STATUSLINE_DEBUG_TIME: override current time (unix timestamp) for testing
 
 DEBUG_MODE=${CLAUDE_STATUSLINE_DEBUG:-0}
-DEBUG_LOG_FILE=${CLAUDE_STATUSLINE_DEBUG_LOG:-"${HOME}/.claude/statusline-debug.log"}
+DEBUG_LOG_FILE=${CLAUDE_STATUSLINE_DEBUG_LOG:-"$STATUSLINE_DIR/debug.log"}
 DEBUG_LOG_MAX_LINES=2000
 # SHOW_DEBUG_INFO: collect debug info (screen or log); DEBUG_ON_SCREEN: also print it
 SHOW_DEBUG_INFO=0
@@ -237,8 +247,8 @@ CACHE_WARNING_SECS=300
 REMOTE_ENABLED=${CLAUDE_STATUSLINE_REMOTE:-1}
 CHROME_ENABLED=${CLAUDE_STATUSLINE_CHROME:-1}
 PLAN_OPTIONS=${CLAUDE_STATUSLINE_PLAN:-1}
-PLANS_DIR="${HOME}/.claude/plans"
-SESSIONS_DIR="${HOME}/.claude/sessions"
+PLANS_DIR="$CLAUDE_DIR/plans"
+SESSIONS_DIR="$CLAUDE_DIR/sessions"
 FIT_ENABLED=${CLAUDE_STATUSLINE_FIT:-1}
 DROP_ORDER=${CLAUDE_STATUSLINE_DROP_ORDER:-"daily,cost,plan,cache,context_usage,weekly,effort,dir_short,git,chrome,remote,session,dir"}
 WIDTH_RESERVE=${CLAUDE_STATUSLINE_WIDTH_RESERVE:-4}
@@ -246,8 +256,8 @@ EFFORT_OPTIONS=${CLAUDE_STATUSLINE_EFFORT:-1}
 GIT_CACHE_TTL=${CLAUDE_STATUSLINE_GIT_CACHE_TTL:-5}
 DAILY_CACHE_TTL=${CLAUDE_STATUSLINE_DAILY_CACHE_TTL:-60}
 SESSION_CACHE_TTL=${CLAUDE_STATUSLINE_SESSION_CACHE_TTL:-30}
-STATS_CACHE_FILE="${HOME}/.claude/stats-cache.json"
-PROJECTS_DIR="${HOME}/.claude/projects"
+STATS_CACHE_FILE="$CLAUDE_DIR/stats-cache.json"
+PROJECTS_DIR="$CLAUDE_DIR/projects"
 AUTOCOMPACT_BUFFER=${CLAUDE_STATUSLINE_AUTOCOMPACT_BUFFER:-auto}
 
 # Session duration in seconds (5 hours, matching Ruby script)
@@ -417,8 +427,8 @@ J_AUTOBUFFER=""
 
 parse_input() {
   local autobuffer_args=(--argjson ab '[{}]')
-  [[ -f "${HOME}/.claude/autobuffer-sizes.json" ]] && \
-    autobuffer_args=(--slurpfile ab "${HOME}/.claude/autobuffer-sizes.json")
+  [[ -f "$AUTOBUFFER_FILE" ]] && \
+    autobuffer_args=(--slurpfile ab "$AUTOBUFFER_FILE")
   echo "$input" | jq -r "${autobuffer_args[@]}" '
     def str: if . == null then "" else tostring end;
     def int_or_empty: if type == "number" then (. + 0.5 | floor | tostring) else "" end;
@@ -552,13 +562,12 @@ is_cache_valid() {
 }
 
 # =============================================================================
-# Autocompact Buffer Auto-Detection (per-model, stored in ~/.claude/autobuffer-sizes.json)
+# Autocompact Buffer Auto-Detection (per-model, stored in ~/.claude/claude-statusline/autobuffer-sizes.json)
 # =============================================================================
-AUTOBUFFER_FILE="${HOME}/.claude/autobuffer-sizes.json"
 AUTOBUFFER_SCAN_MARKER="$CACHE_DIR/autocompact-last-scan"
 
 # Scan all jsonl files for /context output, extract model ID + autocompact buffer pairs,
-# and merge into ~/.claude/autobuffer-sizes.json
+# and merge into ~/.claude/claude-statusline/autobuffer-sizes.json
 scan_and_update_autobuffers() {
   if [[ ! -d "$PROJECTS_DIR" ]]; then
     return
@@ -585,6 +594,7 @@ scan_and_update_autobuffers() {
   new_json=$(echo "$deduped" | jq -Rn '[inputs | split(" ") | {(.[0]): (.[1] | tonumber)}] | add // {}')
 
   # Merge with existing file (new values override old)
+  mkdir -p "${AUTOBUFFER_FILE%/*}" 2>/dev/null
   if [[ -f "$AUTOBUFFER_FILE" ]]; then
     local existing
     existing=$(jq '.' "$AUTOBUFFER_FILE" 2>/dev/null || echo "{}")
@@ -1632,7 +1642,7 @@ chrome_default_at_start() {
     return
   fi
   local value=false f
-  for f in "${HOME}/.claude/settings.json" "${HOME}/.claude/settings.local.json"; do
+  for f in "$CLAUDE_DIR/settings.json" "$CLAUDE_DIR/settings.local.json"; do
     [[ -f "$f" ]] || continue
     case "$(jq -r '.claudeInChromeDefaultEnabled | if . == null then "unset" else tostring end' "$f" 2>/dev/null)" in
       true) value=true ;;
@@ -1906,6 +1916,7 @@ if [[ -n "$DEBUG_INFO" ]]; then
     debug_lines+=("Chrome: $(cat "$CACHE_DIR/chrome-debug-${SESSION_ID}")")
 
   # Append an entry to the log (status line without ANSI codes, compact input JSON), then trim it
+  mkdir -p "${DEBUG_LOG_FILE%/*}" 2>/dev/null
   {
     echo "=== $(date '+%Y-%m-%dT%H:%M:%S%z') ==="
     printf '%s\n' "${debug_lines[@]}"
