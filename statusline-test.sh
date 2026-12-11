@@ -5,9 +5,23 @@
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 STATUSLINE="$SCRIPT_DIR/statusline.sh"
 
+# Use a fixed autocompact buffer so output doesn't depend on which models
+# have been auto-detected in ~/.claude/autobuffer-sizes.json on this machine
+export CLAUDE_STATUSLINE_AUTOCOMPACT_BUFFER="${CLAUDE_STATUSLINE_AUTOCOMPACT_BUFFER:-33000}"
+
+# Rate-limit reset times relative to now: 5-hour window resets in 1h23m, 7-day in 3d4h
+NOW=$(date +%s)
+FIVE_HOUR_RESETS_AT=$((NOW + 4980))
+SEVEN_DAY_RESETS_AT=$((NOW + 3 * 86400 + 4 * 3600 + 600))
+
 # Sample JSON input with all fields populated
 SAMPLE_JSON='{
   "model": {"id": "claude-opus-4-6", "display_name": "Opus 4.6"},
+  "effort": {"level": "high"},
+  "rate_limits": {
+    "five_hour": {"used_percentage": 23.5, "resets_at": '"$FIVE_HOUR_RESETS_AT"'},
+    "seven_day": {"used_percentage": 41.2, "resets_at": '"$SEVEN_DAY_RESETS_AT"'}
+  },
   "workspace": {"current_dir": "/Users/demo/projects/myapp"},
   "context_window": {
     "used_percentage": 42.5,
