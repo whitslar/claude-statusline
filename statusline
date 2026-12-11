@@ -1819,44 +1819,44 @@ printf "%s\\n" "$output"
 # Test Commands
 # =============================================================================
 # Basic test:
-# echo '{"model":{"id":"claude-opus-4-6","display_name":"Opus 4.6"},"workspace":{"current_dir":"/Users/demo/projects/myapp"},"context_window":{"used_percentage":42.5,"remaining_percentage":57.5,"total_input_tokens":85000,"total_output_tokens":12000,"context_window_size":200000},"cost":{"total_cost_usd":0.42,"total_duration_ms":135000,"total_lines_added":156,"total_lines_removed":23}}' | ./statusline.sh
+# echo '{"model":{"id":"claude-opus-4-6","display_name":"Opus 4.6"},"workspace":{"current_dir":"/Users/demo/projects/myapp"},"context_window":{"used_percentage":42.5,"remaining_percentage":57.5,"total_input_tokens":85000,"total_output_tokens":12000,"context_window_size":200000},"cost":{"total_cost_usd":0.42,"total_duration_ms":135000,"total_lines_added":156,"total_lines_removed":23}}' | ./statusline
 
 # Test with low context:
-# echo '{"model":{"id":"claude-opus-4-6","display_name":"Opus 4.6"},"workspace":{"current_dir":"/Users/demo/projects/myapp"},"context_window":{"used_percentage":92,"remaining_percentage":8,"total_input_tokens":180000,"total_output_tokens":4000,"context_window_size":200000}}' | ./statusline.sh
+# echo '{"model":{"id":"claude-opus-4-6","display_name":"Opus 4.6"},"workspace":{"current_dir":"/Users/demo/projects/myapp"},"context_window":{"used_percentage":92,"remaining_percentage":8,"total_input_tokens":180000,"total_output_tokens":4000,"context_window_size":200000}}' | ./statusline
 
 # Test with custom git options:
-# CLAUDE_STATUSLINE_GIT="branch,ahead_behind,staged,modified,dirty" ./statusline.sh < test.json
+# CLAUDE_STATUSLINE_GIT="branch,ahead_behind,staged,modified,dirty" ./statusline < test.json
 
 # Test with context + cost:
-# CLAUDE_STATUSLINE_CONTEXT_USAGE="battery_icon,pct_remaining,tokens_fraction" CLAUDE_STATUSLINE_COST="total_usd,duration,lines_changed" ./statusline.sh < test.json
+# CLAUDE_STATUSLINE_CONTEXT_USAGE="battery_icon,pct_remaining,tokens_fraction" CLAUDE_STATUSLINE_COST="total_usd,duration,lines_changed" ./statusline < test.json
 
 # Test with daily stats:
-# CLAUDE_STATUSLINE_DAILY="messages,sessions,tokens" ./statusline.sh < test.json
+# CLAUDE_STATUSLINE_DAILY="messages,sessions,tokens" ./statusline < test.json
 
 # Test with session usage (5-hour window):
-# CLAUDE_STATUSLINE_SESSION="tokens,messages,reset_time" ./statusline.sh < test.json
+# CLAUDE_STATUSLINE_SESSION="timer,pct" ./statusline < test.json
 
-# Test with different plan:
-# CLAUDE_STATUSLINE_SESSION="tokens,messages,reset_time" CLAUDE_STATUSLINE_PLAN="pro" ./statusline.sh < test.json
+# Test with the 7-day window and the plan title:
+# CLAUDE_STATUSLINE_WEEKLY=1 CLAUDE_STATUSLINE_PLAN=title ./statusline < test.json
 
 # Test with everything:
 # CLAUDE_STATUSLINE_GIT="branch,ahead_behind,staged,dirty" \
 # CLAUDE_STATUSLINE_CONTEXT_USAGE="battery_icon,pct_remaining" \
 # CLAUDE_STATUSLINE_COST="total_usd,lines_changed" \
 # CLAUDE_STATUSLINE_DAILY="messages,tokens" \
-# ./statusline.sh < test.json
+# ./statusline < test.json
 
 # Test with colors disabled:
-# CLAUDE_STATUSLINE_COLORS=0 ./statusline.sh < test.json
+# CLAUDE_STATUSLINE_COLORS=0 ./statusline < test.json
 
 # Test with icons disabled:
-# CLAUDE_STATUSLINE_ICONS=0 ./statusline.sh < test.json
+# CLAUDE_STATUSLINE_ICONS=0 ./statusline < test.json
 
 # Test with context remaining (autocompact-adjusted):
-# CLAUDE_STATUSLINE_CONTEXT_REMAINING="battery_icon,pct_remaining,tokens_remaining" ./statusline.sh < test.json
+# CLAUDE_STATUSLINE_CONTEXT_REMAINING="battery_icon,pct_remaining,tokens_remaining" ./statusline < test.json
 
 # Test with context remaining (raw, no autocompact adjustment):
-# CLAUDE_STATUSLINE_CONTEXT_REMAINING="battery_icon,pct_remaining" CLAUDE_STATUSLINE_CONTEXT_REMAINING_USE_AUTOCOMPACT=0 ./statusline.sh < test.json
+# CLAUDE_STATUSLINE_CONTEXT_REMAINING="battery_icon,pct_remaining" CLAUDE_STATUSLINE_CONTEXT_REMAINING_USE_AUTOCOMPACT=0 ./statusline < test.json
 
 # Test with git disabled:
-# CLAUDE_STATUSLINE_GIT=0 ./statusline.sh < test.json
+# CLAUDE_STATUSLINE_GIT=0 ./statusline < test.json

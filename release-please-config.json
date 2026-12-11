@@ -17,7 +17,7 @@
         { "type": "ci", "section": "CI", "hidden": true },
         { "type": "chore", "section": "Chores", "hidden": true }
       ],
-      "extra-files": ["statusline.sh"]
+      "extra-files": ["statusline"]
     }
   }
 }
