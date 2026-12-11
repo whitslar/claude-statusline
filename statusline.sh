@@ -2,7 +2,7 @@
 # Claude Code Statusline Script
 # Configurable via environment variables
 
-STATUSLINE_VERSION="1.0.0" # x-release-please-version
+STATUSLINE_VERSION="1.1.0" # x-release-please-version
 
 if [[ "$1" == "--version" || "$1" == "-v" ]]; then
   echo "claude-statusline $STATUSLINE_VERSION"
