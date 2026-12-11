@@ -146,6 +146,8 @@ WEEKLY_DURATION_SECS=$((7 * 86400))
 # =============================================================================
 # Color Definitions (Terminal-themed ANSI codes that respect your color scheme)
 # =============================================================================
+# Full palette kept for future options; not every color is used yet
+# shellcheck disable=SC2034
 if [[ "$COLORS_ENABLED" == "1" ]]; then
   # Formatting
   reset=$'\e[0m'
@@ -204,6 +206,8 @@ fi
 # =============================================================================
 # Icon Definitions
 # =============================================================================
+# Full icon set kept for future options; not every icon is used yet
+# shellcheck disable=SC2034
 if [[ "$ICONS_ENABLED" == "1" ]]; then
   ICON_ROBOT="  "
   ICON_FOLDER="  "
@@ -218,7 +222,6 @@ if [[ "$ICONS_ENABLED" == "1" ]]; then
   ICON_STASH=" "
   ICON_DIRTY="●"
   ICON_CLEAN="✔"
-  windows="󱇜 󱇛  󰖳 󰨡 "
   ICON_WINDOW="󱇛 "
   ICON_EFFORT="󰓅 "
   # Pie slices for rate-limit usage: empty, then 1/8 .. 8/8
@@ -571,7 +574,7 @@ collect_git_info() {
   [[ "$opts" == *",dirty,"* ]] && untracked_mode="-unormal"
   [[ "$opts" == *",untracked,"* ]] && untracked_mode="-uall"
 
-  local branch="" oid="" ahead=0 behind=0 has_upstream=0
+  local branch="" ahead=0 behind=0 has_upstream=0
   local staged=0 modified=0 untracked=0 dirty=0 line xy
   while IFS= read -r line; do
     case "$line" in
@@ -579,7 +582,6 @@ collect_git_info() {
         branch="${line#\# branch.head }"
         [[ "$branch" == "(detached)" ]] && branch=""   # as `git branch --show-current`
         ;;
-      "# branch.oid "*) oid="${line#\# branch.oid }" ;;
       "# branch.ab "*)
         has_upstream=1
         line="${line#\# branch.ab +}"
@@ -661,6 +663,7 @@ format_git_info() {
   local result=""
   local sep=" "
 
+  local -a options
   IFS=',' read -ra options <<< "$GIT_OPTIONS"
   for opt in "${options[@]}"; do
     case "$opt" in
@@ -785,6 +788,7 @@ format_context_usage() {
   local result=""
   local sep=" "
 
+  local -a options
   IFS=',' read -ra options <<< "$CONTEXT_OPTIONS"
   for opt in "${options[@]}"; do
     case "$opt" in
@@ -880,6 +884,7 @@ format_context_remaining() {
   local result=""
   local sep=" "
 
+  local -a options
   IFS=',' read -ra options <<< "$CONTEXT_REMAINING_OPTIONS"
   for opt in "${options[@]}"; do
     case "$opt" in
@@ -973,6 +978,7 @@ format_cost() {
   local result=""
   local sep=" "
 
+  local -a options
   IFS=',' read -ra options <<< "$COST_OPTIONS"
   for opt in "${options[@]}"; do
     case "$opt" in
@@ -1080,6 +1086,7 @@ format_daily_stats() {
   local result=""
   local sep=" "
 
+  local -a options
   IFS=',' read -ra options <<< "$DAILY_OPTIONS"
   for opt in "${options[@]}"; do
     local value
@@ -1311,23 +1318,23 @@ get_rate_limit_window() {
 
 # Render "<icon><countdown> [<pie>]<pct>%" for the options requested
 format_rate_limit() {
-  local options="$1" pct="$2" reset_secs="$3" window_secs="$4" timer_icon="$5" timer_color="$6" ascii_prefix="$7"
+  local opts="$1" pct="$2" reset_secs="$3" window_secs="$4" timer_icon="$5" timer_color="$6" ascii_prefix="$7"
   local result=""
 
   if [[ -n "$ascii_prefix" && ${#ICON_PIE[@]} -eq 0 ]]; then
     result+="${ascii_prefix} "
   fi
 
-  if [[ ",$options," == *",timer,"* && -n "$reset_secs" ]]; then
+  if [[ ",$opts," == *",timer,"* && -n "$reset_secs" ]]; then
     result+="${timer_color}${timer_icon}$(format_countdown "$reset_secs")${reset}${VL:+ until reset} "
   fi
 
-  if [[ ",$options," == *",pct,"* && -n "$pct" ]]; then
+  if [[ ",$opts," == *",pct,"* && -n "$pct" ]]; then
     # Same color as the timer unless USAGE_COLOR picks a scheme; pie icon only with the pie option
     local color="$timer_color" pie=""
     [[ "$USAGE_COLOR_MODE" == "pace" || "$USAGE_COLOR_MODE" == "amount" ]] && \
       color=$(usage_color "$pct" "$reset_secs" "$window_secs")
-    [[ ",$options," == *",pie,"* ]] && pie=$(usage_pie_icon "$pct")
+    [[ ",$opts," == *",pie,"* ]] && pie=$(usage_pie_icon "$pct")
     result+="${color}${pie}${pct}%${reset}${VL:+ used}"
   fi
 
