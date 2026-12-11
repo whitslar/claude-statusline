@@ -10,6 +10,13 @@ A custom statusline script for Claude Code's `statusLine` setting. It renders a 
 
 - **`statusline.sh`** — The main statusline script. Configured in Claude Code's `settings.json` to run from the cloned repo directory.
 - **`statusline-test.sh`** — Visual test matrix that exercises all configuration combinations with sample JSON data.
+- **`version.txt`**, **`release-please-config.json`**, **`.release-please-manifest.json`** — release-please versioning; `.github/workflows/release-please.yml` publishes GitHub releases with artifacts.
+- **`.githooks/commit-msg`** — Conventional Commits check (enable with `git config core.hooksPath .githooks`).
+
+## Commits and Versioning
+
+- Use **Conventional Commits** (`feat(scope): ...`, `fix: ...`, `docs: ...`). They drive the semver bump and CHANGELOG via release-please, so pick the type deliberately: `feat` → minor, `fix` → patch, `!`/`BREAKING CHANGE:` → major (e.g. renaming or removing a `CLAUDE_STATUSLINE_*` option).
+- Don't hand-edit `version.txt`, `STATUSLINE_VERSION` (marked `x-release-please-version`), `.release-please-manifest.json` or `CHANGELOG.md` — release-please owns them.
 
 ## Running
 

@@ -42,6 +42,8 @@ A configurable statusline script for [Claude Code](https://claude.ai/code) that 
    git -C ~/claude-statusline pull
    ```
 
+   To stay on a released version instead of the latest commit, check out a tag (e.g. `git -C ~/claude-statusline checkout v1.1.0`), or download `statusline.sh` from the [Releases](https://github.com/whitslar/claude-statusline/releases) page. Check which version you're running with `~/claude-statusline/statusline.sh --version`.
+
 ## Disabling Icons
 
 If you don't have a Nerd Font installed, the default icons will render as missing-glyph boxes. Disable them by prepending the environment variable to the command in your `settings.json`:
@@ -177,4 +179,24 @@ Or test manually with sample JSON:
 
 ```bash
 echo '{"model":{"id":"claude-opus-4-6","display_name":"Opus 4.6"},"workspace":{"current_dir":"/tmp/test"},"context_window":{"used_percentage":42,"remaining_percentage":58,"total_input_tokens":85000,"total_output_tokens":12000,"context_window_size":200000},"cost":{"total_cost_usd":0.42,"total_duration_ms":135000,"total_lines_added":156,"total_lines_removed":23}}' | ./statusline.sh
+```
+
+## Versioning and Releases
+
+This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/). Releases are automated with [release-please](https://github.com/googleapis/release-please):
+
+1. Every push to `main` opens or updates a release PR that bumps the version and updates `CHANGELOG.md`, based on the commits since the last release: `fix:` → patch, `feat:` → minor, `!` or a `BREAKING CHANGE:` footer → major.
+2. Merging the release PR tags the release and publishes it on GitHub, with these artifacts attached:
+   - `claude-statusline-<version>.tar.gz`: the script, test matrix, README and changelog
+   - `statusline.sh`: the script on its own
+   - `SHA256SUMS`: checksums for both
+
+The version lives in `version.txt` and in `STATUSLINE_VERSION` at the top of `statusline.sh`; release-please updates both.
+
+## Contributing
+
+Commit messages must follow Conventional Commits (`type(scope): summary`, types: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`). A commit-msg hook enforces this locally; enable it once per clone:
+
+```bash
+git config core.hooksPath .githooks
 ```
