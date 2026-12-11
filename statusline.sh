@@ -70,12 +70,15 @@ exec 0</dev/null
 #   (as it was when the session started) without --no-chrome. Bright while the Chrome
 #   extension is connected (a chrome-native-host process is running), dim when it isn't.
 #   Organization/managed policies that turn Claude in Chrome off aren't detected. Default: 1
+# CLAUDE_STATUSLINE_PLAN: show when this session has a saved plan (~/.claude/plans/*-of-<session_id>.md)
+#   1 = plan icon and "plan", title = the plan's title from its first heading (up to 30 characters),
+#   0 = hide. Default: 1 (nothing is shown when the session has no plan)
 # CLAUDE_STATUSLINE_FIT: 1 to drop lower-priority sections when the line is wider than the
 #   terminal (COLUMNS, passed by Claude Code), 0 to never drop. Default: 1
 # CLAUDE_STATUSLINE_DROP_ORDER: comma-separated order in which sections are dropped to fit
-#   Names: daily,cost,cache,context_usage,weekly,effort,dir_short,git,chrome,remote,session,dir
+#   Names: daily,cost,plan,cache,context_usage,weekly,effort,dir_short,git,chrome,remote,session,dir
 #   (dir_short shortens the directory to its last folder; model and context_remaining are never dropped)
-#   Default: "daily,cost,cache,context_usage,weekly,effort,dir_short,git,chrome,remote,session,dir"
+#   Default: "daily,cost,plan,cache,context_usage,weekly,effort,dir_short,git,chrome,remote,session,dir"
 # CLAUDE_STATUSLINE_WIDTH_RESERVE: columns to leave free (default: 4, the spacing Claude Code adds;
 #   add twice your statusLine padding if you set one)
 # CLAUDE_STATUSLINE_USAGE_COLOR: how to color rate-limit usage percentages
@@ -127,9 +130,11 @@ CACHE_OPTIONS=${CLAUDE_STATUSLINE_CACHE:-"timer,hit,recache"}
 CACHE_WARNING_SECS=300
 REMOTE_ENABLED=${CLAUDE_STATUSLINE_REMOTE:-1}
 CHROME_ENABLED=${CLAUDE_STATUSLINE_CHROME:-1}
+PLAN_OPTIONS=${CLAUDE_STATUSLINE_PLAN:-1}
+PLANS_DIR="${HOME}/.claude/plans"
 SESSIONS_DIR="${HOME}/.claude/sessions"
 FIT_ENABLED=${CLAUDE_STATUSLINE_FIT:-1}
-DROP_ORDER=${CLAUDE_STATUSLINE_DROP_ORDER:-"daily,cost,cache,context_usage,weekly,effort,dir_short,git,chrome,remote,session,dir"}
+DROP_ORDER=${CLAUDE_STATUSLINE_DROP_ORDER:-"daily,cost,plan,cache,context_usage,weekly,effort,dir_short,git,chrome,remote,session,dir"}
 WIDTH_RESERVE=${CLAUDE_STATUSLINE_WIDTH_RESERVE:-4}
 EFFORT_OPTIONS=${CLAUDE_STATUSLINE_EFFORT:-1}
 GIT_CACHE_TTL=${CLAUDE_STATUSLINE_GIT_CACHE_TTL:-5}
@@ -228,6 +233,7 @@ if [[ "$ICONS_ENABLED" == "1" ]]; then
   ICON_CALENDAR="󰃭 "
   ICON_CACHE_WARM="󰈸 "
   ICON_REMOTE="󰑔 "
+  ICON_PLAN="󰈙 "
   ICON_CHROME="󰊯"
   ICON_CACHE_COLD="󰜗 "
   ICON_PIE=("󰝦" "󰪞" "󰪟" "󰪠" "󰪡" "󰪢" "󰪣" "󰪤" "󰪥")
@@ -262,6 +268,7 @@ else
   ICON_CALENDAR=""
   ICON_CACHE_WARM="cache "
   ICON_REMOTE=""
+  ICON_PLAN=""
   ICON_CHROME="chrome"
   ICON_CACHE_COLD="cache "
   ICON_PIE=()
@@ -1548,6 +1555,39 @@ format_chrome() {
 }
 
 # =============================================================================
+# Plan (a saved plan for this session in ~/.claude/plans/)
+# =============================================================================
+# Claude Code saves plans as <slug>-of-<session_id>.md. Found with a glob and
+# read with `read`, so this costs no subprocesses.
+PLAN_FILE=""
+format_plan() {
+  if [[ "$PLAN_OPTIONS" == "0" || -z "$SESSION_ID" || ! -d "$PLANS_DIR" ]]; then
+    echo ""
+    return
+  fi
+
+  local f
+  for f in "$PLANS_DIR"/*-of-"$SESSION_ID".md; do
+    [[ -f "$f" ]] && { PLAN_FILE="$f"; break; }
+  done
+  [[ -z "$PLAN_FILE" ]] && { echo ""; return; }
+
+  local label="plan"
+  if [[ "$PLAN_OPTIONS" == "title" ]]; then
+    local title=""
+    IFS= read -r title < "$PLAN_FILE"
+    title="${title#"${title%%[!#]*}"}"            # drop leading #s
+    title="${title#"${title%%[![:space:]]*}"}"    # and spaces
+    title="${title#Plan: }"
+    title="${title%% (see *}"                     # drop a trailing "(see ...)" note
+    [[ ${#title} -gt 30 ]] && title="${title:0:29}…"
+    [[ -n "$title" ]] && label="$title"
+  fi
+
+  echo "${blue}${ICON_PLAN}${label}${reset}"
+}
+
+# =============================================================================
 # Main Output
 # =============================================================================
 
@@ -1598,6 +1638,7 @@ WEEKLY_USAGE=$(format_weekly_usage)
 CACHE_INFO=$(format_prompt_cache)
 REMOTE_INFO=$(format_remote_control)
 CHROME_INFO=$(format_chrome)
+PLAN_INFO=$(format_plan)
 
 # Helper to trim leading/trailing whitespace
 trim() {
@@ -1635,6 +1676,7 @@ GIT_INFO_TRIMMED="${GIT_INFO_TRIMMED%"${GIT_INFO_TRIMMED##*[![:space:]]}"}"
 add_section model "$MODEL_EFFORT_TEXT"
 add_section remote "$REMOTE_INFO"
 add_section chrome "$CHROME_INFO"
+add_section plan "$PLAN_INFO"
 add_section context_remaining "$CONTEXT_REMAINING"
 add_section context_usage "$CONTEXT_USAGE"
 add_section cost "$COST_INFO"
