@@ -10,6 +10,7 @@ A custom statusline script for Claude Code's `statusLine` setting. It renders a 
 
 - **`statusline`** — The main statusline script. Configured in Claude Code's `settings.json` to run from the cloned repo directory.
 - **`statusline-test.sh`** — Visual test matrix that exercises all configuration combinations with sample JSON data.
+- **`install.sh`** — One-line installer (`/bin/bash -c "$(curl -fsSL .../main/install.sh)"`): downloads the latest release's `claude-statusline` asset, verifies it against `SHA256SUMS`, installs to `~/.local/bin`, and asks before editing `settings.json`. It's fetched from `main`, so changes to it are live as soon as they merge; it depends on the release asset names (`claude-statusline`, `SHA256SUMS`) in `.github/workflows/release-please.yml`. Test it with `CLAUDE_STATUSLINE_BASE_URL=file://<dir>` and a throwaway `HOME`.
 - **`version.txt`**, **`release-please-config.json`**, **`.release-please-manifest.json`** — release-please versioning; `.github/workflows/release-please.yml` publishes GitHub releases with artifacts.
 - **`.githooks/commit-msg`** — Conventional Commits check; **`.githooks/pre-commit`** runs ShellCheck on staged scripts (enable both with `git config core.hooksPath .githooks`).
 - **`.shellcheckrc`**, **`.github/workflows/lint.yml`** — ShellCheck config and the CI job that runs it on every PR (pinned version, checksum-verified).
