@@ -3,7 +3,7 @@
 # Configured with CLAUDE_STATUSLINE_* settings, from a config file and/or
 # environment variables (environment variables win). Run with --help for commands.
 
-STATUSLINE_VERSION="1.1.0" # x-release-please-version
+STATUSLINE_VERSION="2.0.0" # x-release-please-version
 
 # Claude Code's config directory, and this tool's folder inside it. Keeping the
 # config and state under ~/.claude means they're backed up and synced along with
