@@ -88,6 +88,9 @@ Three independent caches in `$TMPDIR/claude-statusline-cache/`:
 - Daily stats: single file, default 60s TTL
 - Session stats: single file, default 30s TTL
 
+### Usage Cache
+`write_usage_cache` (opt-in, `CLAUDE_STATUSLINE_USAGE_CACHE=1`) saves rate-limit usage to `~/.claude/statusline/.usage-cache.json` for other tools. The path and keys (`sevenDay`, `sevenDayResets`, `fiveHour`, `fiveHourResets`; percentages and Unix ms) are what Power Tools' Agent Usage reads, so don't rename them. It writes only when the session's `total_api_duration_ms` has moved, so idle sessions don't put old values back.
+
 ### Output Assembly
 Non-empty sections are joined with ` | ` separators. Colors use standard ANSI escape codes (no 256-color or truecolor), icons use Nerd Font glyphs with ASCII fallbacks when `ICONS=0`.
 

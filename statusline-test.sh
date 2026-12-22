@@ -282,6 +282,7 @@ echo "                                                              lines_change
 echo "  CLAUDE_STATUSLINE_DAILY                0                    0, or comma-separated:"
 echo "                                                              messages,sessions,tokens,tools"
 echo "  CLAUDE_STATUSLINE_SESSION              0                    0, 1 (shows reset timer)"
+echo "  CLAUDE_STATUSLINE_USAGE_CACHE          0                    0, 1 (saves usage for other tools)"
 echo "  CLAUDE_STATUSLINE_GIT_CACHE_TTL        5                    seconds"
 echo "  CLAUDE_STATUSLINE_DAILY_CACHE_TTL      60                   seconds"
 echo "  CLAUDE_STATUSLINE_SESSION_CACHE_TTL    30                   seconds"
