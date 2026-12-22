@@ -466,6 +466,9 @@ exec 0</dev/null
 #   The countdown shows its largest unit only, rounded down: 3d, 20h, 45m, <1m
 #   This is the overall weekly limit; model-specific weekly limits (e.g. Fable's) are only in /usage
 #   Default: 0 (disabled)
+# CLAUDE_STATUSLINE_USAGE_CACHE: 1 to save the 5-hour and 7-day usage for other tools (e.g. Power
+#   Tools' Agent Usage) in ~/.claude/statusline/.usage-cache.json after each reply, 0 to not.
+#   Doesn't change what is shown. Default: 0 (disabled)
 # CLAUDE_STATUSLINE_CACHE: prompt cache status. Comma-separated list or 0 to disable
 #   Options: timer,hit,recache,miss
 #   timer: time until the cached prefix goes cold (fire icon), or "cold" (snowflake icon)
@@ -543,6 +546,9 @@ SESSION_OPTIONS=${CLAUDE_STATUSLINE_SESSION:-"timer,pct"}
 WEEKLY_OPTIONS=${CLAUDE_STATUSLINE_WEEKLY:-0}
 [[ "$WEEKLY_OPTIONS" == "1" ]] && WEEKLY_OPTIONS="timer,pct"
 USAGE_COLOR_MODE=${CLAUDE_STATUSLINE_USAGE_COLOR:-none}
+USAGE_CACHE_ENABLED=${CLAUDE_STATUSLINE_USAGE_CACHE:-0}
+# Fixed path that readers expect, so it doesn't follow CLAUDE_CONFIG_DIR
+USAGE_CACHE_FILE="$HOME/.claude/statusline/.usage-cache.json"
 CACHE_OPTIONS=${CLAUDE_STATUSLINE_CACHE:-"timer,hit,recache"}
 CACHE_WARNING_SECS=300
 REMOTE_ENABLED=${CLAUDE_STATUSLINE_REMOTE:-1}
@@ -723,7 +729,7 @@ get_current_time() { echo "$NOW"; }
 # per field used to dominate the run time). Values are @sh-quoted for eval.
 # -----------------------------------------------------------------------------
 J_MODEL_ID="" J_MODEL_NAME="Unknown" J_EFFORT="" J_CURRENT_DIR="" J_PROJECT_DIR="" J_CWD=""
-J_VERSION="" J_SESSION_ID="" J_COST=0 J_DURATION=0 J_LINES_ADDED=0 J_LINES_REMOVED=0
+J_VERSION="" J_SESSION_ID="" J_COST=0 J_DURATION=0 J_API_DURATION=0 J_LINES_ADDED=0 J_LINES_REMOVED=0
 J_INPUT_TOKENS=0 J_OUTPUT_TOKENS=0 J_CONTEXT_SIZE=200000 J_CURRENT_TOKENS=0 J_USED_PCT_X100=""
 J_HAS_RATE_LIMITS=false J_RL5_PCT="" J_RL5_RESETS="" J_RL7_PCT="" J_RL7_RESETS=""
 J_PC_PRESENT=false J_PC_OBSERVED=false J_PC_EXPIRES=null J_PC_HIT=null J_PC_RECACHE=null J_PC_CAUSES=null
@@ -750,6 +756,7 @@ parse_input() {
         SESSION_ID: (.session_id | str),
         COST: (.cost.total_cost_usd // 0 | str),
         DURATION: (.cost.total_duration_ms // 0 | str),
+        API_DURATION: (.cost.total_api_duration_ms // 0 | str),
         LINES_ADDED: (.cost.total_lines_added // 0 | str),
         LINES_REMOVED: (.cost.total_lines_removed // 0 | str),
         INPUT_TOKENS: ($cw.total_input_tokens // 0 | str),
@@ -864,6 +871,48 @@ is_cache_valid() {
   file_age=$((now - cache_time))
   [[ $file_age -lt $ttl ]]
 }
+
+# =============================================================================
+# Usage Cache (rate-limit usage saved for other tools)
+# =============================================================================
+# usage_cache_window <name> <pct> <resets_at> <window seconds>: the window's JSON
+# fields, in USAGE_FIELDS; empty when the window is missing, over or implausible
+usage_cache_window() {
+  USAGE_FIELDS=""
+  [[ "$2" =~ ^[0-9]+$ && "$3" =~ ^[0-9]+$ ]] || return
+  [[ $2 -le 100 && $3 -gt $NOW && $3 -le $((NOW + $4 + 300)) ]] || return
+  USAGE_FIELDS="\"$1\":$2,\"$1Resets\":$(($3 * 1000))"
+}
+
+# All sessions share the file, and idle ones keep re-rendering with the usage from
+# their last reply. Writing that would put an old, lower value back, which readers
+# can take for a limit reset. So write only when this session's API time has moved
+# since the last write (= a new reply); the first render only records it.
+write_usage_cache() {
+  [[ "$USAGE_CACHE_ENABLED" == "1" && -n "$J_SESSION_ID" ]] || return
+  local marker="$CACHE_DIR/usage-reply-${J_SESSION_ID}" last="" json tmp
+  if [[ ! -f "$marker" ]]; then
+    echo "$J_API_DURATION" > "$marker"
+    return
+  fi
+  read -r last < "$marker"
+  [[ "$J_API_DURATION" == "$last" ]] && return
+
+  usage_cache_window sevenDay "$J_RL7_PCT" "$J_RL7_RESETS" "$WEEKLY_DURATION_SECS"
+  json="$USAGE_FIELDS"
+  usage_cache_window fiveHour "$J_RL5_PCT" "$J_RL5_RESETS" "$SESSION_DURATION_SECS"
+  json+="${json:+${USAGE_FIELDS:+,}}$USAGE_FIELDS"
+  [[ -z "$json" ]] && return
+
+  # Write and rename, so readers never see half a file
+  tmp="${USAGE_CACHE_FILE}.$$"
+  if (umask 077; mkdir -p "${USAGE_CACHE_FILE%/*}" && echo "{$json}" > "$tmp") && mv -f "$tmp" "$USAGE_CACHE_FILE"; then
+    echo "$J_API_DURATION" > "$marker"
+  else
+    rm -f "$tmp"
+  fi
+}
+write_usage_cache 2>/dev/null
 
 # =============================================================================
 # Autocompact Buffer Auto-Detection (per-model, stored in ~/.claude/claude-statusline/autobuffer-sizes.json)
